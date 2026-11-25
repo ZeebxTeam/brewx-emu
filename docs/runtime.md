@@ -72,11 +72,62 @@ of them show recognizable screens: Asteroids is playable from title to gameplay 
 - Loading more resources can expose deeper paths: SHS used to idle after one frame, and now reads
   its files and dies in its own code after listing a directory (`IFileMgr::EnumInit` is a stub).
 
+## Third sweep: the handset-era interfaces
+
+**47 games run** (up from 24) and 35 complete the 300 frames (up from 13), with no title going
+backwards. What changed:
+
+- **Interfaces `zeebx-core` does not describe live in `machine/legacy.rs`.** The core's tables
+  are BREW 4.0.2's; `ISoundPlayer`, `IMenuCtl`, `ITextCtl`, `IStatic`, `IDBMgr`, `ITAPI`,
+  `INetMgr` and `ISprite` get vtables here, in a trampoline range the core does not use. Their
+  methods are not implemented yet: the object exists, each call returns 0 and is counted under
+  its real name. That alone was the wall for most titles — `0x01002000` (`ISoundPlayer`) was
+  asked for by 17 games, which then called through the null pointer. Since handsets read zeros
+  at address 0, "class not supported" resurfaces as a jump to `pc = 0` three calls later.
+- **`GETAPPINSTANCE` during construction.** Games call it inside `IModule_CreateInstance`, after
+  `AEEApplet_New` stored the applet through `ppObj` and before the call returns; the answer is
+  what sits there.
+- **`EVT_APP_START` carries an `AEEAppStart`** in `dwParam` (class, `IDisplay`, screen rectangle).
+- **`EFILENOEXISTS` is `0x101`** (`FILE_ERROR + 1`). Wild 8 Ball asks `IFILEMGR_GetLastError` why
+  `scores.dat` did not open and only creates it for that exact value.
+- `IHeap` (12 games ask `CheckAvail`, and a `FALSE` reads as "no memory"), the string
+  and memory helpers that were missing, `ISHELL_SendEvent`/`PostEvent`, `QueryClass`, and
+  `GetDeviceInfoEx` answering `EUNSUPPORTED` instead of success over an untouched buffer.
+
+Brew2Droid (github.com/samsixx6/Brew2Droid), an Android fork of zeebx-emu that also targets
+handset BREW, was the cross-reference for the legacy ClassIDs and slot orders and pointed at the
+file error value. Nothing else comes from it: most of its compatibility is keyed to the SHA-256
+of specific module/`.mif` pairs (ABI exceptions, in-memory patches), which is the opposite of
+detection with readable evidence. Worth revisiting there when their turn comes: the SMAF/CMF/QCP
+audio decoders and the behaviour of the legacy controls.
+
+## Controls and the record database
+
+`machine/controls.rs` gives `IMenuCtl` (menu and soft keys), `IStatic` and `ITextCtl` state and
+drawing: items, selection with the arrow keys, and `EVT_COMMAND` to the applet on select —
+delivered after the current event, since the handler may release the very control that sent it.
+LineZ, Tiny Bartender, Wild 8 Ball and SuperPages show their menus and go past them.
+
+`machine/database.rs` implements `IDBMgr`/`IDatabase`/`IDBRecord`. On ARM an `AEEDBField` is
+eight bytes — `int8` type, `int8` name, `uint16` length, pointer — with one-byte enums, unlike
+the Windows simulator. Detonate, Dragon Island and The Flintstones create their score tables and
+reach the title screen; Detonate used to stop at its own "Error accessing file".
+
+Games can also be opened straight from a `.zip` (`archive.rs`): it is unpacked once under
+`<data dir>/cache` and searched like a folder.
+
 ## Known gaps
 
-- Slot order comes from SDK 4.0.2 (`zeebx-core`). The calls seen so far are plausible for 1.x–3.x,
-  but a version-specific vtable that differs will show up as nonsense calls in the sweep.
+- Slot order comes from SDK 4.0.2 (`zeebx-core`) and, for the interfaces it lacks, from
+  `machine/legacy.rs`. A version-specific vtable that differs will show up as nonsense calls in
+  the sweep.
+- Of the legacy interfaces, the controls and the database have behaviour (below); the sound
+  player, `ITAPI`, `INetMgr`, `ISocket` and `ISprite` are still vtables whose calls return 0.
+- `IMenuCtl` draws in a look of its own, ignores `SetStyle`/`SetColors` and item images, and the
+  list and icon view classes behave as a plain menu. `ITextCtl` shows text but takes no input.
+- `IDBMgr` keeps its records in a format of ours (`<name>.brewxdb` in the data folder); a
+  database shipped inside a package in a handset's format is not read.
 - Extension modules (`dll_*`, imicro3d) are not loaded yet.
-- No sound. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
+- No sound, and no `ISoundPlayer` status callbacks. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
   menus (Street Fighter II) come out without text. BCI images are not decoded.
 - `zeebx-core` 0.1.1 `Heap::alloc` overflows on huge sizes; `malloc` guards it here.

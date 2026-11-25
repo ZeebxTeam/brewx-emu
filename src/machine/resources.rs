@@ -69,6 +69,14 @@ impl Machine {
         Ok(buffer)
     }
 
+    /// The string resource `id` of the file named at `file`, as UTF-16.
+    pub(super) fn res_string(&mut self, file: u32, id: u16) -> Result<Option<Vec<u16>>, Halt> {
+        Ok(self
+            .res_file(file)?
+            .and_then(|r| r.get(RESTYPE_STRING, id))
+            .map(decode_string))
+    }
+
     /// `int ISHELL_LoadResString(IShell *, const char *file, int16 id, AECHAR *buf, int size)`:
     /// `size` is in bytes; returns the characters written.
     pub(super) fn load_res_string(&mut self) -> Result<u32, Halt> {

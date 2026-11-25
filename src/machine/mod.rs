@@ -7,9 +7,12 @@
 //! are the backlog.
 
 mod bitmap;
+mod controls;
+mod database;
 mod display;
 mod files;
 mod helpers;
+pub mod legacy;
 mod resources;
 mod shell;
 mod stream;
@@ -34,6 +37,7 @@ use crate::display::Resolution;
 use crate::loader;
 use crate::version::BrewVersion;
 use crate::video::{Framebuffer, Image, Rect, Rgb};
+use legacy::Legacy;
 
 pub const SUCCESS: u32 = 0;
 pub const EFAILED: u32 = 1;
@@ -41,7 +45,10 @@ pub const ENOMEMORY: u32 = 2;
 pub const ECLASSNOTSUPPORT: u32 = 3;
 pub const EVERSIONNOTSUPPORT: u32 = 4;
 pub const EBADPARM: u32 = 14;
-pub const EFILENOEXISTS: u32 = 0x201;
+pub const EUNSUPPORTED: u32 = 20;
+/// `FILE_ERROR + 1` in `AEEError.h`. Games compare `IFILEMGR_GetLastError` against it to tell
+/// "no save yet" from a real failure, so the exact value matters.
+pub const EFILENOEXISTS: u32 = 0x101;
 
 const EVT_APP_START: u32 = 0x0000;
 const EVT_KEY: u32 = 0x0100;
@@ -124,7 +131,8 @@ pub enum Stage {
 #[derive(Debug, Default, Clone)]
 pub struct ClassRequest {
     pub count: u64,
-    pub served: Option<Interface>,
+    /// The interface that answered, by its SDK name; `None` for an unsupported class.
+    pub served: Option<&'static str>,
 }
 
 #[derive(Debug, Clone)]
@@ -239,7 +247,11 @@ pub struct Machine {
     heap: Heap,
     next_object: u32,
     shell: u32,
+    /// Where `IModule_CreateInstance` writes the `IApplet*`.
+    out_applet: u32,
     applet: u32,
+    /// The applet's ClassID, from the `.mif`.
+    clsid: u32,
     handle_event: u32,
     timers: Vec<Timer>,
     timer_seq: u64,
@@ -266,6 +278,11 @@ pub struct Machine {
     resources: HashMap<PathBuf, Option<ResFile>>,
     vfs: Vfs,
     files: HashMap<u32, files::OpenFile>,
+    /// `IMenuCtl`, `IStatic` and `ITextCtl` objects.
+    controls: HashMap<u32, controls::Control>,
+    /// Open `IDatabase`s and the `IDBRecord`s handed out from them.
+    databases: HashMap<u32, database::Database>,
+    records: HashMap<u32, database::Record>,
     report: Report,
     recent: VecDeque<String>,
     /// `BREWX_TRACE=<substring>`: API calls whose name contains it go to stderr with their
@@ -320,7 +337,9 @@ impl Machine {
             heap: Heap::new(HEAP_BASE, config.heap_size),
             next_object: loaded.objects_start,
             shell: loaded.shell,
+            out_applet: loaded.out_applet,
             applet: 0,
+            clsid: 0,
             handle_event: 0,
             timers: Vec::new(),
             timer_seq: 0,
@@ -347,6 +366,9 @@ impl Machine {
             resources: HashMap::new(),
             vfs,
             files: HashMap::new(),
+            controls: HashMap::new(),
+            databases: HashMap::new(),
+            records: HashMap::new(),
             config,
             report: Report {
                 stage: Stage::Loaded,
@@ -383,6 +405,7 @@ impl Machine {
         }
         self.report.stage = Stage::ModuleCreated;
 
+        self.clsid = clsid;
         // IModule::CreateInstance is slot 2 of the game's own IModule vtable (AEEModGen).
         let create = self.method(module, 2)?;
         let code = self.call(create, &[module, self.shell, clsid, loaded.out_applet])?;
@@ -396,12 +419,40 @@ impl Machine {
         self.handle_event = self.method(applet, 2)?;
         self.report.stage = Stage::AppletCreated;
 
-        let handled = self.call(self.handle_event, &[applet, EVT_APP_START, 0, 0])?;
+        let start = self.app_start(clsid)?;
+        let handled = self.call(self.handle_event, &[applet, EVT_APP_START, 0, start])?;
         if handled == 0 {
             return Err(Halt::Fault("o applet recusou EVT_APP_START".into()));
         }
         self.report.stage = Stage::Started;
         Ok(())
+    }
+
+    /// The `AEEAppStart` that `EVT_APP_START` carries in `dwParam`:
+    /// `{ int error; AEECLSID clsApp; IDisplay *pDisplay; AEERect rc; const char *pszArgs; }`.
+    /// Games draw their first screen through that display and size it by that rectangle.
+    fn app_start(&mut self, clsid: u32) -> Result<u32, Halt> {
+        let display = self.new_object(Interface::Display)?;
+        let Some(start) = self.heap.alloc(24) else {
+            return Ok(0);
+        };
+        let r = self.config.resolution;
+        let mut bytes = [0u8; 24];
+        bytes[4..8].copy_from_slice(&clsid.to_le_bytes());
+        bytes[8..12].copy_from_slice(&display.to_le_bytes());
+        bytes[16..18].copy_from_slice(&r.width.to_le_bytes());
+        bytes[18..20].copy_from_slice(&r.height.to_le_bytes());
+        self.cpu.write_mem(start, &bytes)?;
+        Ok(start)
+    }
+
+    /// Calls guest code from inside an API call. The pending call returns through `lr`, which
+    /// the nested one overwrites; the rest is preserved by the calling convention.
+    fn call_nested(&mut self, func: u32, args: &[u32]) -> Result<u32, Halt> {
+        let lr = self.cpu.read_reg(Reg::Lr);
+        let result = self.call(func, args);
+        self.cpu.write_reg(Reg::Lr, lr);
+        result
     }
 
     /// Why the machine stopped, if it did. A halted machine ignores further input.
@@ -602,12 +653,19 @@ impl Machine {
     }
 
     fn dispatch(&mut self, addr: u32) -> Result<u32, Halt> {
-        let Some((iface, slot)) = aee::decode(addr) else {
-            return Err(Halt::Fault(format!(
-                "endereço de API desconhecido {addr:#010x}"
-            )));
+        let target = match (aee::decode(addr), Legacy::decode(addr)) {
+            (Some((iface, slot)), _) => Ok((iface, slot)),
+            (None, Some((iface, slot))) => Err((iface, slot)),
+            (None, None) => {
+                return Err(Halt::Fault(format!(
+                    "endereço de API desconhecido {addr:#010x}"
+                )));
+            }
         };
-        let name = aee::describe(addr);
+        let name = match target {
+            Ok(_) => aee::describe(addr),
+            Err((iface, slot)) => iface.describe(slot),
+        };
         *self.report.calls.entry(name.clone()).or_default() += 1;
         if self.recent.len() == RECENT_CALLS {
             self.recent.pop_front();
@@ -622,6 +680,13 @@ impl Machine {
             eprintln!("[{}] {name}({})", self.report.frames, args.join(", "));
         }
 
+        let (iface, slot) = match target {
+            Ok(core) => core,
+            Err((iface, slot)) => {
+                let served = self.legacy_method(iface, iface.method(slot).unwrap_or(""))?;
+                return Ok(self.answer(served, slot, name));
+            }
+        };
         let method = iface.method(slot).unwrap_or("");
         let draws = matches!(
             iface,
@@ -652,6 +717,7 @@ impl Machine {
             Interface::Image => self.image_method(method)?,
             Interface::FileMgr => self.filemgr_method(method)?,
             Interface::File => self.file_method(method)?,
+            Interface::Heap => self.heap_method(method)?,
             Interface::License => self.license_method(method)?,
             Interface::MemAStream => self.memstream_method(method)?,
             _ => None,
@@ -659,16 +725,35 @@ impl Machine {
         for &id in &dibs {
             self.dib_store(id)?;
         }
+        Ok(self.answer(served, slot, name))
+    }
+
+    /// The value a call returns: what the method answered, or the default, counted as backlog.
+    fn answer(&mut self, served: Option<u32>, slot: u32, name: String) -> u32 {
         // Every BREW interface inherits IBase: AddRef and Release answer the same everywhere.
         let served = served.or(match slot {
             0 => Some(1),
             1 => Some(0),
             _ => None,
         });
-        Ok(served.unwrap_or_else(|| {
+        served.unwrap_or_else(|| {
             *self.report.unimplemented.entry(name).or_default() += 1;
             SUCCESS
-        }))
+        })
+    }
+
+    /// The BREW 1.x–3.x interfaces of [`legacy`]. The ones without an implementation still get
+    /// their objects, so a game that takes them for granted gets past its constructor, and
+    /// every call lands in the backlog under its real name.
+    fn legacy_method(&mut self, iface: Legacy, method: &str) -> Result<Option<u32>, Halt> {
+        match iface {
+            Legacy::MenuCtl | Legacy::TextCtl | Legacy::Static => self.control_method(method),
+            Legacy::DbMgr | Legacy::Database | Legacy::DbRecord => {
+                self.database_method(iface, method)
+            }
+
+            _ => Ok(None),
+        }
     }
 
     /// `ILicense`: every title is treated as purchased, with no expiry.
@@ -717,12 +802,16 @@ impl Machine {
 
     /// A new object of `iface`: the vtable pointer, in the object region.
     fn new_object(&mut self, iface: Interface) -> Result<u32, Halt> {
+        self.new_object_at(vtable_addr(iface))
+    }
+
+    fn new_object_at(&mut self, vtable: u32) -> Result<u32, Halt> {
         let addr = self.next_object;
         if addr + 16 > OBJECT_BASE + OBJECT_SIZE as u32 {
             return Err(Halt::Fault("região de objetos cheia".into()));
         }
         self.next_object += 16;
-        self.cpu.write_u32(addr, vtable_addr(iface))?;
+        self.cpu.write_u32(addr, vtable)?;
         Ok(addr)
     }
 

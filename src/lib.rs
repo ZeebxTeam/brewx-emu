@@ -4,6 +4,7 @@
 //! it. The host-independent BREW platform (formats, vtables, heap, VFS, save state) comes from the
 //! [`zeebx_core`] crate, the same one zeebx-emu uses.
 
+pub mod archive;
 pub mod cpu;
 pub mod detect;
 pub mod display;
@@ -222,9 +223,7 @@ pub fn describe_run(pkg: &Package, resolved: &Resolved, report: &machine::Report
     );
     let _ = writeln!(out, "\nclasses pedidas:");
     for (clsid, req) in &report.classes {
-        let served = req
-            .served
-            .map_or("não suportada".to_owned(), |i| i.name().to_owned());
+        let served = req.served.unwrap_or("não suportada");
         let _ = writeln!(out, "  {clsid:#010x} x{:<5} {served}", req.count);
     }
     let _ = writeln!(out, "\nchamadas (sem implementação marcadas com *):");

@@ -30,7 +30,7 @@ impl Machine {
                 let size = a(self, 0)?;
                 self.malloc(size)?
             }
-            "free" => {
+            "free" | "sysfree" => {
                 let ptr = a(self, 0)?;
                 if ptr != 0 {
                     self.heap.free(ptr);
@@ -145,14 +145,187 @@ impl Machine {
                 self.cpu.write_mem(dst, &bytes)?;
                 dst
             }
-            "sprintf" | "snprintf" => {
+            "wstrcat" => {
+                let (dst, src) = (a(self, 0)?, a(self, 1)?);
+                let end = dst + 2 * self.wstr(dst)?.len() as u32;
+                let units = self.wstr(src)?;
+                self.write_wstr(end, &units)?;
+                dst
+            }
+            "wstrcmp" | "wstricmp" | "wstrncmp" | "wstrnicmp" => {
+                let (mut x, mut y) = (self.wstr(a(self, 0)?)?, self.wstr(a(self, 1)?)?);
+                if matches!(name, "wstrncmp" | "wstrnicmp") {
+                    let n = a(self, 2)? as usize;
+                    x.truncate(n);
+                    y.truncate(n);
+                }
+                if matches!(name, "wstricmp" | "wstrnicmp") {
+                    x.iter_mut().chain(&mut y).for_each(|u| *u = wide_lower(*u));
+                }
+                ordering(x.cmp(&y))
+            }
+            "wstrchr" | "wstrrchr" => {
+                let (s, c) = (a(self, 0)?, a(self, 1)? as u16);
+                let units = self.wstr(s)?;
+                let found = if name == "wstrchr" {
+                    units.iter().position(|&u| u == c)
+                } else {
+                    units.iter().rposition(|&u| u == c)
+                };
+                found.map_or(0, |i| s + 2 * i as u32)
+            }
+            "wstrlower" | "wstrupper" => {
+                let s = a(self, 0)?;
+                let mut units = self.wstr(s)?;
+                for u in &mut units {
+                    *u = if name == "wstrlower" {
+                        wide_lower(*u)
+                    } else {
+                        wide_upper(*u)
+                    };
+                }
+                self.write_wstr(s, &units)?;
+                SUCCESS
+            }
+            // The size in bytes, terminator included.
+            "wstrsize" => 2 * (self.wstr(a(self, 0)?)?.len() as u32 + 1),
+            "wstrdup" => {
+                let units = self.wstr(a(self, 0)?)?;
+                let copy = self.malloc(2 * (units.len() as u32 + 1))?;
+                if copy != 0 {
+                    self.write_wstr(copy, &units)?;
+                }
+                copy
+            }
+            "strdup" => {
+                let src = a(self, 0)?;
+                if src == 0 {
+                    0
+                } else {
+                    let bytes = self.cstr(src)?;
+                    // Zeroed by `malloc`, so the terminator is already there.
+                    let copy = self.malloc(bytes.len() as u32 + 1)?;
+                    if copy != 0 {
+                        self.cpu.write_mem(copy, &bytes)?;
+                    }
+                    copy
+                }
+            }
+            "strlower" | "strupper" => {
+                let s = a(self, 0)?;
+                let mut bytes = self.cstr(s)?;
+                if name == "strlower" {
+                    bytes.make_ascii_lowercase();
+                } else {
+                    bytes.make_ascii_uppercase();
+                }
+                self.cpu.write_mem(s, &bytes)?;
+                s
+            }
+            "stristr" => {
+                let s = a(self, 0)?;
+                let hay = self.cstr(s)?.to_ascii_lowercase();
+                let needle = self.cstr(a(self, 1)?)?.to_ascii_lowercase();
+                if needle.is_empty() {
+                    s
+                } else {
+                    hay.windows(needle.len())
+                        .position(|w| w == needle.as_slice())
+                        .map_or(0, |i| s + i as u32)
+                }
+            }
+            // boolean STRBEGINS(const char *prefix, const char *s); STRENDS takes the suffix.
+            "strbegins" | "strends" => {
+                let (part, s) = (self.cstr(a(self, 0)?)?, self.cstr(a(self, 1)?)?);
+                u32::from(if name == "strbegins" {
+                    s.starts_with(&part)
+                } else {
+                    s.ends_with(&part)
+                })
+            }
+            // size_t STRLCPY(char *dst, const char *src, size_t size): always terminates, and
+            // returns the length it tried to build.
+            "strlcpy" | "strlcat" => {
+                let (dst, size) = (a(self, 0)?, a(self, 2)? as usize);
+                let src = self.cstr(a(self, 1)?)?;
+                let mut out = if name == "strlcat" {
+                    self.cstr(dst)?
+                } else {
+                    Vec::new()
+                };
+                out.extend_from_slice(&src);
+                let wanted = out.len() as u32;
+                if size > 0 {
+                    out.truncate(size - 1);
+                    out.push(0);
+                    self.cpu.write_mem(dst, &out)?;
+                }
+                wanted
+            }
+            "wstrlcpy" | "wstrlcat" => {
+                let (dst, size) = (a(self, 0)?, a(self, 2)? as usize);
+                let src = self.wstr(a(self, 1)?)?;
+                let mut out = if name == "wstrlcat" {
+                    self.wstr(dst)?
+                } else {
+                    Vec::new()
+                };
+                out.extend_from_slice(&src);
+                let wanted = out.len() as u32;
+                if size > 0 {
+                    out.truncate(size - 1);
+                    self.write_wstr(dst, &out)?;
+                }
+                wanted
+            }
+            // uint32 STRTOUL(const char *s, char **end, int base)
+            "strtoul" => {
+                let (s, end, base) = (a(self, 0)?, a(self, 1)?, a(self, 2)?);
+                let (value, used) = strtoul(&self.cstr(s)?, base);
+                self.write_out(end, s + used as u32)?;
+                value
+            }
+            "swapl" => a(self, 0)?.swap_bytes(),
+            "swaps" => u32::from((a(self, 0)? as u16).swap_bytes()),
+            // uint32 GETRAMFREE(uint32 *pdwTotal, uint32 *pdwLargest)
+            "GetRAMFree" => {
+                let (total, largest) = (a(self, 0)?, a(self, 1)?);
+                let size = self.config.heap_size as u32;
+                self.write_out(total, size)?;
+                self.write_out(largest, self.heap.largest_block())?;
+                // What one allocation can get: games ask for this much right away (zeebx-emu).
+                self.heap.largest_block()
+            }
+            // uint32 GETFSFREE(uint32 *pdwTotal)
+            "GetFSFree" => {
+                self.write_out(a(self, 0)?, 2 * super::files::FREE_SPACE)?;
+                super::files::FREE_SPACE
+            }
+            // void *DBGHEAPMARK(void *p, const char *file, int line): tags a block for the
+            // leak report of a real handset, and hands the block back.
+            "dbgheapmark" => a(self, 0)?,
+            // int32 LOCALTIMEOFFSET(boolean *pbDaylightSavings): the virtual handset is on UTC.
+            "aee_LocalTimeOffset" => {
+                let daylight = a(self, 0)?;
+                if daylight != 0 {
+                    self.cpu.write_mem(daylight, &[0])?;
+                }
+                0
+            }
+            "sprintf" | "snprintf" | "vsprintf" | "vsnprintf" => {
                 let buf = a(self, 0)?;
                 let (cap, fmt_at) = match name {
-                    "snprintf" => (Some(a(self, 1)? as usize), 2),
+                    "snprintf" | "vsnprintf" => (Some(a(self, 1)? as usize), 2),
                     _ => (None, 1),
                 };
                 let fmt = String::from_utf8_lossy(&self.cstr(a(self, fmt_at)?)?).into_owned();
-                let text = cformat::format(&fmt, &mut Args::new(self, fmt_at + 1));
+                let text = if name.starts_with('v') {
+                    // A `va_list` on ARM is a pointer to the arguments, one word each.
+                    let list = a(self, fmt_at + 1)?;
+                    cformat::format(&fmt, &mut Args::in_memory(self, list))
+                } else {
+                    cformat::format(&fmt, &mut Args::new(self, fmt_at + 1))
+                };
                 let mut bytes = text.into_bytes();
                 let len = bytes.len() as u32;
                 if let Some(cap) = cap {
@@ -207,7 +380,13 @@ impl Machine {
                 dst
             }
             "GetAEEVersion" => self.aee_version(a(self, 0)?, a(self, 1)?)?,
-            "GetAppInstance" => self.applet,
+            // Games call this from inside their own constructor, after `AEEApplet_New` stored
+            // the pointer through the `ppObj` of `IModule_CreateInstance`: until that call
+            // returns, the applet is whatever is there (as zeebx-emu found).
+            "GetAppInstance" => match self.applet {
+                0 => self.cpu.read_u32(self.out_applet)?,
+                applet => applet,
+            },
             "aee_GetTimeMS" | "aee_GetUpTimeMS" => self.now_ms() as u32,
             "aee_GetSeconds" => (EPOCH_SECONDS + self.now_ms() / 1000) as u32,
             "aee_GetRand" => {
@@ -252,6 +431,41 @@ impl Machine {
         }
         self.bitmaps.insert(handle, image);
         Ok(handle)
+    }
+
+    /// `IHeap`: the same heap as `MALLOC`, as an object. Games built against the first SDKs go
+    /// through it, and ask `CheckAvail` before allocating anything large.
+    pub(super) fn heap_method(&mut self, name: &str) -> Result<Option<u32>, Halt> {
+        Ok(Some(match name {
+            "Malloc" => {
+                let size = self.arg(1)?;
+                self.malloc(size)?
+            }
+            "Realloc" => {
+                let (ptr, size) = (self.arg(1)?, self.arg(2)? & !ALLOC_NO_ZMEM);
+                self.realloc(ptr, size)?
+            }
+            "Free" => {
+                let ptr = self.arg(1)?;
+                if ptr != 0 {
+                    self.heap.free(ptr);
+                }
+                SUCCESS
+            }
+            "StrDup" => {
+                let bytes = self.cstr(self.arg(1)?)?;
+                let copy = self.malloc(bytes.len() as u32 + 1)?;
+                if copy != 0 {
+                    self.cpu.write_mem(copy, &bytes)?;
+                }
+                copy
+            }
+            // boolean CheckAvail(IHeap *, uint32 dwSize)
+            "CheckAvail" => u32::from(self.arg(1)? <= self.heap.largest_block()),
+            // uint32 GetMemStats(IHeap *): bytes in use.
+            "GetMemStats" => self.heap.used(),
+            _ => return Ok(None),
+        }))
     }
 
     /// `MALLOC` returns zeroed memory on every BREW version.
@@ -314,7 +528,17 @@ impl Machine {
         Ok(out)
     }
 
-    fn wstr(&self, addr: u32) -> Result<Vec<u16>, CpuError> {
+    /// Writes `units` and the terminator.
+    fn write_wstr(&mut self, addr: u32, units: &[u16]) -> Result<(), CpuError> {
+        let bytes: Vec<u8> = units
+            .iter()
+            .chain(&[0])
+            .flat_map(|u| u.to_le_bytes())
+            .collect();
+        self.cpu.write_mem(addr, &bytes)
+    }
+
+    pub(super) fn wstr(&self, addr: u32) -> Result<Vec<u16>, CpuError> {
         let mut out = Vec::new();
         let mut unit = [0u8; 2];
         for offset in 0..MAX_STRING {
@@ -334,19 +558,36 @@ impl Machine {
 struct Args<'m> {
     machine: &'m Machine,
     next: usize,
+    /// A `va_list`: the words come from here instead of the call's own arguments.
+    list: Option<u32>,
 }
 
 impl<'m> Args<'m> {
     fn new(machine: &'m Machine, next: usize) -> Self {
-        Self { machine, next }
+        Self {
+            machine,
+            next,
+            list: None,
+        }
+    }
+
+    fn in_memory(machine: &'m Machine, list: u32) -> Self {
+        Self {
+            machine,
+            next: 0,
+            list: Some(list),
+        }
     }
 }
 
 impl ArgSource for Args<'_> {
     fn next_word(&mut self) -> u32 {
-        let word = self.machine.arg(self.next).unwrap_or(0);
+        let word = match self.list {
+            Some(list) => self.machine.cpu.read_u32(list + 4 * self.next as u32).ok(),
+            None => self.machine.arg(self.next).ok(),
+        };
         self.next += 1;
-        word
+        word.unwrap_or(0)
     }
 
     fn read_cstring(&mut self, addr: u32) -> String {
@@ -384,6 +625,60 @@ fn compare(x: &[u8], y: &[u8], ignore_case: bool) -> u32 {
     }
 }
 
+/// AECHAR case mapping: handset text is Latin-1 in 16 bits, so ASCII and the accented block.
+fn wide_lower(u: u16) -> u16 {
+    match u {
+        0x41..=0x5a | 0xc0..=0xd6 | 0xd8..=0xde => u + 0x20,
+        _ => u,
+    }
+}
+
+fn wide_upper(u: u16) -> u16 {
+    match u {
+        0x61..=0x7a | 0xe0..=0xf6 | 0xf8..=0xfe => u - 0x20,
+        _ => u,
+    }
+}
+
+/// C's `strtoul`: the value and how many bytes of `text` it consumed. Base 0 reads the prefix.
+fn strtoul(text: &[u8], base: u32) -> (u32, usize) {
+    let mut i = text.iter().take_while(|b| b.is_ascii_whitespace()).count();
+    let negative = text.get(i) == Some(&b'-');
+    if matches!(text.get(i), Some(b'+' | b'-')) {
+        i += 1;
+    }
+    let hex_prefix = text.get(i) == Some(&b'0')
+        && matches!(text.get(i + 1), Some(b'x' | b'X'))
+        && text.get(i + 2).is_some_and(u8::is_ascii_hexdigit);
+    let base = match base {
+        0 if hex_prefix => 16,
+        0 if text.get(i) == Some(&b'0') => 8,
+        0 => 10,
+        2..=36 => base,
+        _ => return (0, 0),
+    };
+    if base == 16 && hex_prefix {
+        i += 2;
+    }
+    let start = i;
+    let mut value = 0u32;
+    while let Some(d) = text.get(i).and_then(|&b| (b as char).to_digit(base)) {
+        value = value.wrapping_mul(base).wrapping_add(d);
+        i += 1;
+    }
+    if i == start {
+        return (0, 0);
+    }
+    (
+        if negative {
+            value.wrapping_neg()
+        } else {
+            value
+        },
+        i,
+    )
+}
+
 fn atoi(text: &str) -> i32 {
     let t = text.trim_start();
     let (sign, digits) = match t.as_bytes().first() {
@@ -409,6 +704,22 @@ mod tests {
         assert_eq!(atoi("  -42abc"), -42);
         assert_eq!(atoi("+7"), 7);
         assert_eq!(atoi("x1"), 0);
+    }
+
+    #[test]
+    fn strtoul_like_c() {
+        assert_eq!(strtoul(b"  0x1Fz", 0), (0x1f, 6));
+        assert_eq!(strtoul(b"017", 0), (15, 3));
+        assert_eq!(strtoul(b"42abc", 10), (42, 2));
+        assert_eq!(strtoul(b"ff", 16), (255, 2));
+        assert_eq!(strtoul(b"x", 10), (0, 0));
+    }
+
+    #[test]
+    fn wide_case_covers_latin1() {
+        assert_eq!(wide_lower(u16::from(b'A')), u16::from(b'a'));
+        assert_eq!(wide_upper(0xe7), 0xc7);
+        assert_eq!(wide_lower(0xd7), 0xd7);
     }
 
     #[test]

@@ -13,6 +13,7 @@ use zeebx_core::formats::modfile::ModImage;
 use zeebx_core::layout::*;
 
 use crate::cpu::mem::{GuestMemory, MemError};
+use crate::machine::legacy::{LEGACY_VTABLE_BASE, Legacy};
 
 pub struct LoadedModule {
     pub mem: GuestMemory,
@@ -71,6 +72,12 @@ pub fn load(
     mem.map_zeroed("objects", OBJECT_BASE, OBJECT_SIZE)?;
     mem.map("helpers", HELPERS_BASE, build_helper_table(), false)?;
     mem.map("vtables", VTABLE_BASE, build_vtables(), false)?;
+    mem.map(
+        "vtables-legacy",
+        LEGACY_VTABLE_BASE,
+        Legacy::build_vtables(),
+        false,
+    )?;
 
     let shell = OBJECT_BASE;
     mem.write_u32(shell, vtable_addr(Interface::Shell))?;

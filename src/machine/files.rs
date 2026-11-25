@@ -23,7 +23,7 @@ const SEEK_CURRENT: u32 = 2;
 const FILE_INFO_NAME: u32 = 12;
 const FILE_NAME_LEN: usize = 64;
 /// What `GetFreeSpace` reports: generous for a handset, small enough for 32-bit math.
-const FREE_SPACE: u32 = 4 * 1024 * 1024;
+pub(super) const FREE_SPACE: u32 = 4 * 1024 * 1024;
 /// Largest single read or write; anything bigger is garbage from the game.
 const MAX_IO: u32 = 16 * 1024 * 1024;
 

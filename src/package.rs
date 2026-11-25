@@ -11,6 +11,9 @@
 //! ```
 //!
 //! Legacy is what 1.x/2.x handsets used, and also how archives pack games of any version.
+//!
+//! A `.zip` holding either layout counts as a folder: it is unpacked into the cache
+//! ([`crate::archive`]) and searched there.
 
 use std::fs;
 use std::io;
@@ -38,11 +41,16 @@ pub struct Package {
     pub layout: Option<Layout>,
 }
 
-/// The packages at `path`, which may be a `.mod`, a `.mif` or a folder.
+/// The packages at `path`, which may be a `.mod`, a `.mif`, a `.zip` or a folder.
 pub fn discover(path: &Path) -> io::Result<Vec<Package>> {
+    discover_with_cache(path, &crate::archive::default_cache_dir())
+}
+
+/// [`discover`], unpacking archives under `cache`.
+pub fn discover_with_cache(path: &Path, cache: &Path) -> io::Result<Vec<Package>> {
     if path.is_dir() {
         let mut modules = Vec::new();
-        collect_modules(path, 0, &mut modules)?;
+        collect_modules(path, 0, cache, &mut modules)?;
         modules.sort();
         return Ok(modules.iter().map(|m| from_module(m)).collect());
     }
@@ -52,23 +60,35 @@ pub fn discover(path: &Path) -> io::Result<Vec<Package>> {
             .map(|m| from_module(&m))
             .into_iter()
             .collect()),
+        Some("zip") => discover_with_cache(&crate::archive::extract(path, cache)?, cache),
         _ => Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("{} não é .mod, .mif nem pasta", path.display()),
+            format!("{} não é .mod, .mif, .zip nem pasta", path.display()),
         )),
     }
 }
 
-fn collect_modules(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) -> io::Result<()> {
+fn collect_modules(
+    dir: &Path,
+    depth: usize,
+    cache: &Path,
+    out: &mut Vec<PathBuf>,
+) -> io::Result<()> {
     if depth > MAX_DEPTH {
         return Ok(());
     }
     for entry in fs::read_dir(dir)? {
         let path = entry?.path();
         if path.is_dir() {
-            collect_modules(&path, depth + 1, out)?;
+            collect_modules(&path, depth + 1, cache, out)?;
         } else if extension(&path).as_deref() == Some("mod") {
             out.push(path);
+        } else if extension(&path).as_deref() == Some("zip") && !path.with_extension("").is_dir() {
+            // An archive already unpacked next to itself would list the game twice. One that
+            // does not open is not a reason to hide the rest of the folder.
+            if let Ok(unpacked) = crate::archive::extract(&path, cache) {
+                collect_modules(&unpacked, depth + 1, cache, out)?;
+            }
         }
     }
     Ok(())
@@ -185,6 +205,29 @@ mod tests {
         s.file("brew/mod/7/a.mod", b"");
         let found = discover(&s.path("brew/mif/7.mif")).unwrap();
         assert_eq!(found[0].module, s.path("brew/mod/7/a.mod"));
+    }
+
+    #[test]
+    fn zip_is_searched_like_a_folder() {
+        use crate::archive::tests::zip_with;
+        let s = Scratch::new();
+        let files: [(&str, &[u8]); 2] = [("mif/9.mif", b""), ("mod/9/jogo.mod", b"")];
+        zip_with(&s.file("roms/Jogo (Brew).zip", b""), &files);
+        // Already unpacked by hand next to the archive: only the folder counts.
+        zip_with(&s.file("roms/Outro.zip", b""), &files);
+        s.file("roms/Outro/mif/9.mif", b"");
+        s.file("roms/Outro/mod/9/jogo.mod", b"");
+        s.file("roms/quebrado.zip", b"lixo");
+
+        let cache = s.path("cache");
+        let found = discover_with_cache(&s.path("roms"), &cache).unwrap();
+        assert_eq!(found.len(), 2);
+        let zipped = found.iter().find(|p| p.module.starts_with(&cache)).unwrap();
+        assert_eq!(zipped.layout, Some(Layout::Modern));
+        assert!(zipped.module.to_string_lossy().contains("Jogo (Brew)"));
+
+        let direct = discover_with_cache(&s.path("roms/Jogo (Brew).zip"), &cache).unwrap();
+        assert_eq!(direct, vec![zipped.clone()]);
     }
 
     #[test]

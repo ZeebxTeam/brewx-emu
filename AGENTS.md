@@ -19,6 +19,7 @@ src/
   version.rs            BrewVersion (1.0…3.1) and VersionSelect (auto/manual)
   display.rs            Resolution, presets, name hints and ResolutionSelect (auto/manual)
   package.rs            finds .mod/.mif/.bar under a path; Legacy (flat) or Modern (3.x) layout
+  archive.rs            unpacks a .zip into the cache folder, once; package.rs searches it there
   detect.rs             version and resolution detection, with confidence and evidence
   images.rs             finds PNG/BMP inside arbitrary bytes (for resolution detection)
   library.rs            the game list for frontends: applets under a folder, title, .mif icon
@@ -27,7 +28,9 @@ src/
   video.rs              framebuffer, 2D primitives, BMP/PNG decoding, built-in 8x8 font
   machine/              boot, dispatch, timers, keys; one file per area: helpers, shell,
                         resources (.bar), display (IDisplay/IGraphics/IImage), bitmap
-                        (IBitmap/IDIB in guest memory), files (IFileMgr/IFile), stream
+                        (IBitmap/IDIB in guest memory), files (IFileMgr/IFile), stream,
+                        legacy (vtables of the 1.x–3.x interfaces zeebx-core lacks), controls
+                        (IMenuCtl/IStatic/ITextCtl), database (IDBMgr/IDatabase/IDBRecord)
   lib.rs                LaunchConfig::resolve, `run`, and the reports
 frontends/
   headless/             `brewx-headless`: command line, no window — the test target
@@ -60,9 +63,10 @@ selected by `BrewVersion` — do not teach the core versions it does not describ
 cd roms && for f in *.rar; do mkdir -p "_extracted/${f%.rar}"; unrar x -o+ -inul "$f" "_extracted/${f%.rar}/"; done
 ```
 
-brewx does not open `.rar` itself: the UnRAR license is not GPL-compatible. When changing a
-heuristic, run `brewx-headless info roms/_extracted` before and after and compare; when changing
-dispatch, do the same with `run` — the stage counts and the backlog ranking must not regress.
+brewx opens `.zip` (unpacked into `<data dir>/cache`), but not `.rar`: the UnRAR license is not
+GPL-compatible. When changing a heuristic, run `brewx-headless info roms/_extracted` before and
+after and compare; when changing dispatch, do the same with `run` — the stage counts and the
+backlog ranking must not regress.
 
 ## Rules
 
@@ -103,7 +107,8 @@ No ports or dev server.
 2. ~~ARM CPU (dynarmic) + loader + boot + API trace and backlog sweep~~
 3. ~~First playable game: framebuffer, IDisplay/IGraphics/IImage/IBitmap/IDIB, `.bar`
    resources, files, memory streams, keys; Qt shows frames and takes the keyboard~~
-4. Backlog by reach (`run roms/_extracted`): fonts (`IFont`, menus without text), clipping
-   glitches, BCI images, `IHeap`, `GetDeviceInfoEx`, `IFileMgr` enumeration, sound
+4. Backlog by reach (`run roms/_extracted`): sound (`ISoundPlayer`, `ISound`, `IMedia`),
+   `IFileMgr` enumeration and rename, `ITAPI`, text input in `ITextCtl`, fonts (`IFont`, menus
+   without text), clipping glitches, BCI images, `GetDeviceInfoEx` items
 5. Per-version differences found by the sweep (vtables, `AEEDeviceInfo`, class IDs)
 6. Per-game persistence of the chosen settings
