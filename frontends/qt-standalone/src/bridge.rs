@@ -106,7 +106,10 @@ fn icon_url(entry: &brewx::library::Entry) -> Option<String> {
     std::fs::create_dir_all(&dir).ok()?;
     let file = dir.join(format!("{:016x}.png", hasher.finish()));
     std::fs::write(&file, icon.to_png()).ok()?;
-    Some(format!("file://{}", file.display()))
+    // `file:///C:/...` on Windows, `file:///tmp/...` elsewhere: forward slashes, and exactly one
+    // before the path.
+    let path = file.to_string_lossy().replace('\\', "/");
+    Some(format!("file:///{}", path.trim_start_matches('/')))
 }
 
 fn json_string(s: &str) -> String {

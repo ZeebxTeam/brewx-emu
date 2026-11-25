@@ -26,9 +26,22 @@ ApplicationWindow {
         property string romsFolder: ""
     }
 
+    // A local path from a `file:` URL. Windows URLs are `file:///E:/roms`: dropping only the
+    // scheme leaves `/E:/roms`, which no file API accepts. Also applied to the stored folder,
+    // so a value saved in that shape still works.
+    function localPath(url) {
+        const path = decodeURIComponent(url.toString().replace(/^file:\/\//, ""))
+        return /^\/[A-Za-z]:/.test(path) ? path.substring(1) : path
+    }
+
+    function fileUrl(path) {
+        const slashed = path.replace(/\\/g, "/")
+        return "file://" + (slashed.startsWith("/") ? "" : "/") + slashed
+    }
+
     function scanRoms() {
         games.model = settings.romsFolder.length > 0
-                ? JSON.parse(inspector.scan(settings.romsFolder))
+                ? JSON.parse(inspector.scan(localPath(settings.romsFolder)))
                 : []
     }
 
@@ -40,13 +53,13 @@ ApplicationWindow {
     FolderDialog {
         id: folderDialog
         title: "Pasta de ROMs"
-        currentFolder: settings.romsFolder.length > 0 ? "file://" + settings.romsFolder : ""
-        onAccepted: window.setRomsFolder(decodeURIComponent(selectedFolder.toString().replace(/^file:\/\//, "")))
+        currentFolder: settings.romsFolder.length > 0 ? window.fileUrl(window.localPath(settings.romsFolder)) : ""
+        onAccepted: window.setRomsFolder(window.localPath(selectedFolder))
     }
 
     function inspect() {
         if (pathField.text.length === 0) {
-            report.text = "Informe um .mod, .mif ou uma pasta, ou arraste-o para a janela."
+            report.text = "Informe um .mod, .mif, .zip ou uma pasta, ou arraste-o para a janela."
             return
         }
         report.text = inspector.inspect(pathField.text, versionBox.currentIndex, resolutionBox.currentIndex)
@@ -91,7 +104,7 @@ ApplicationWindow {
         anchors.fill: parent
         onDropped: (drop) => {
             if (drop.hasUrls) {
-                pathField.text = decodeURIComponent(drop.urls[0].toString().replace(/^file:\/\//, ""))
+                pathField.text = window.localPath(drop.urls[0])
                 window.openGame()
             }
         }
@@ -110,7 +123,7 @@ ApplicationWindow {
                 TextField {
                     id: pathField
                     Layout.fillWidth: true
-                    placeholderText: "Caminho do jogo (.mod, .mif ou pasta)"
+                    placeholderText: "Caminho do jogo (.mod, .mif, .zip ou pasta)"
                     onAccepted: window.openGame()
                 }
                 ComboBox {
