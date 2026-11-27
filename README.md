@@ -37,3 +37,7 @@ opened directly: extract them first.
 
 GPL-2.0-or-later — see [`LICENSE`](LICENSE). brewx ships no games and no firmware: use your own
 dumps.
+
+The library and `brewx-headless` link only GPLv2-compatible code. `brewx-qt` does not: Qt and
+`cpal` (the sound card) are licensed in ways compatible with GPLv3 but not GPLv2, so a built
+`brewx-qt` is distributed under GPLv3 — which the "or later" allows, as in zeebx-emu.

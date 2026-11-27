@@ -33,7 +33,9 @@ dynarmic = "0.1.3"
 # Decoding PNG resources and writing frame dumps. MIT/Apache-2.0.
 png = "0.18"
 # Games distributed as .zip. Read-only use, deflate only: what packers produce. MIT.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+# `deflate-flate2` and not `deflate`: the latter brings `zopfli`, a compressor we never use and
+# Apache-2.0 only, which would tie the library to GPLv3.
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
 # Inflate for IUnzipAStream: games ship levels gzipped. Already in the tree through png and zip.
 # MIT/Apache-2.0.
 flate2 = "1"

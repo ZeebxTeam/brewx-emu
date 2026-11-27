@@ -79,7 +79,8 @@ backlog ranking must not regress.
   lets it be calibrated against `roms/` and what the user sees to decide whether to force a value.
 - The library knows nothing about interfaces. No Qt, window or host audio in `src/`.
 - License **GPL-2.0-or-later**, like zeebx-emu. Check the license of any new dependency:
-  nothing GPL-2.0-only.
+  nothing GPL-2.0-only, and nothing Apache-2.0-only in the library (that ties a binary to
+  GPLv3; `brewx-qt` already is, through Qt and `cpal`).
 - Binary names (`brewx-headless`, `brewx-qt`) do not change once published.
 
 ## Commands
