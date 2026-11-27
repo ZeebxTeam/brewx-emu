@@ -116,6 +116,36 @@ reach the title screen; Detonate used to stop at its own "Error accessing file".
 Games can also be opened straight from a `.zip` (`archive.rs`): it is unpacked once under
 `<data dir>/cache` and searched like a folder.
 
+## Fourth sweep: bitmaps, raster operations and the zipped games
+
+**56 games run and 44 complete the 300 frames** (from 48 and 36), with no title going backwards;
+the four `.zip` titles (Pac-Man, Orcs & Elves 1 and 2, NFS Undercover) all run. Findings:
+
+- **`AEE_RO_TRANSPARENT` is 7, not 6.** `AEERasterOp.h` has an `OLDMASK` between `NOT` and
+  `MERGENOT` that is easy to miss; with 6, every transparent blit was opaque.
+- **`IBITMAP_FillRect` only accepts `COPY` and `XOR`**; anything else is `EUNSUPPORTED` and draws
+  nothing. Orcs & Elves fills the whole screen with `TRANSPARENT` and color 0 every frame, which
+  painted it black (zeebx-emu met the same with Bejeweled Twist).
+- **`IDISPLAY_CreateDIBitmap` takes a depth** (third argument). Games ask for 8 bits, then point
+  `pBmp`/`pRGB` at their own indexed data and trust `nDepth` and `nPitch`; answering 16 bits
+  turned every sprite into noise.
+- **The screen as an `IDIB`.** Games `QueryInterface` the device bitmap for `AEECLSID_DIB` and
+  write the frame themselves. The screen then has a DIB in guest memory synced like any other.
+  Syncing a whole screen around every call was 4.5 ms per call; now conversions are skipped when
+  the guest bytes have not changed, methods that never touch pixels skip the sync, and
+  `GetPixel`/`SetPixels`/`DrawPixel` address the guest buffer directly (Pac-Man's splash fade
+  went from minutes to under a second).
+- **`MALLOC(n | ALLOC_NO_ZMEM)`** is valid: the flag only waives the zero fill. Read as size, it
+  made NFS Undercover's first allocation a 2 GiB request.
+- **`IFILEMGR_GetLastError` reports the last operation, success included.** NFS creates a file,
+  reopens it and asks; a fixed "file not found" made it report a full file system.
+- **Renamed packages.** Dumps rename `pac_man.bar` to `pac.bar` while the module still asks for
+  the old name; a missing `.bar` falls back to the one named after the module, noted in the log.
+  `.bar` files a few bytes short of their own table are padded instead of refused.
+- `IUnzipAStream` (gzip, zlib or raw deflate) and a silent `IMedia` for the player classes
+  (`AEECLSID_MULTIMEDIA + n`): Orcs & Elves creates one for its music and calls through it
+  unchecked.
+
 ## Known gaps
 
 - Slot order comes from SDK 4.0.2 (`zeebx-core`) and, for the interfaces it lacks, from
@@ -128,6 +158,6 @@ Games can also be opened straight from a `.zip` (`archive.rs`): it is unpacked o
 - `IDBMgr` keeps its records in a format of ours (`<name>.brewxdb` in the data folder); a
   database shipped inside a package in a handset's format is not read.
 - Extension modules (`dll_*`, imicro3d) are not loaded yet.
-- No sound, and no `ISoundPlayer` status callbacks. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
+- No sound: `ISoundPlayer` and `IMedia` exist but are silent, and send no status callbacks. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
   menus (Street Fighter II) come out without text. BCI images are not decoded.
 - `zeebx-core` 0.1.1 `Heap::alloc` overflows on huge sizes; `malloc` guards it here.

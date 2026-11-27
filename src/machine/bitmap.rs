@@ -14,13 +14,18 @@ use std::rc::Rc;
 use zeebx_core::brew::aee::Interface;
 use zeebx_core::layout::vtable_addr;
 
-use super::{ECLASSNOTSUPPORT, EFAILED, Halt, Machine, SUCCESS};
+use super::{ECLASSNOTSUPPORT, EFAILED, EUNSUPPORTED, Halt, Machine, SUCCESS};
 use crate::cpu::{CpuBackend, CpuError};
 use crate::video::{Framebuffer, Image, Rect, Rgb};
 
 /// The default transparency color: magenta, as RGB565.
 const DEFAULT_TRANSPARENT: u32 = 0xf81f;
-const AEE_RO_TRANSPARENT: u32 = 6;
+/// `AEERasterOp` (`AEERasterOp.h`): `OR, XOR, COPY, NOT, OLDMASK, MERGENOT, ANDNOT, TRANSPARENT,
+/// AND, BLEND`. The `OLDMASK` in the middle is easy to miss, and with it missed every
+/// transparent blit was drawn opaque.
+const AEE_RO_XOR: u32 = 1;
+const AEE_RO_COPY: u32 = 2;
+const AEE_RO_TRANSPARENT: u32 = 7;
 const AEECLSID_DIB: u32 = 0x0100_1045;
 const AEEIID_BITMAP: u32 = 0x0100_1044;
 
@@ -59,6 +64,13 @@ pub(super) fn native_to_rgb(n: u32) -> Rgb {
         (g << 2 | g >> 4) as u8,
         (b << 3 | b >> 2) as u8,
     )
+}
+
+/// [`native_to_rgb`], straight to the framebuffer's packed form.
+fn native_to_packed(n: u16) -> u32 {
+    let n = u32::from(n);
+    let (r, g, b) = ((n >> 11) & 0x1f, (n >> 5) & 0x3f, n & 0x1f);
+    (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2)
 }
 
 pub(super) fn rgb_to_native(c: Rgb) -> u32 {
@@ -128,56 +140,124 @@ impl Machine {
         }))
     }
 
+    /// Everything a DIB's host copy is made from: header, palette and pixel rows, as they are
+    /// in guest memory. Equal bytes mean the host copy is still good.
+    fn dib_raw(&self, id: u32, h: &DibHeader) -> Result<Vec<u8>, CpuError> {
+        let mut raw = vec![0u8; DIB_SIZE as usize];
+        self.cpu.read_mem(id, &mut raw)?;
+        if h.pixels != 0 && h.width * h.height <= MAX_DIB_PIXELS && h.width > 0 {
+            if h.depth <= 8 && h.palette != 0 {
+                let mut p = vec![0u8; (h.colors.min(256) * 4) as usize];
+                self.cpu.read_mem(h.palette, &mut p)?;
+                raw.extend(p);
+            }
+            let row_bytes = (h.width * u32::from(h.depth)).div_ceil(8) as usize;
+            raw.extend(self.read_rows(h, row_bytes)?);
+        }
+        Ok(raw)
+    }
+
     /// Reads a DIB's pixels from the guest into its host framebuffer.
+    ///
+    /// Converting is the expensive part, and a sprite sheet is the source of hundreds of blits
+    /// a frame without changing: when the guest bytes are the ones last converted, the host
+    /// copy is kept.
     pub(super) fn dib_load(&mut self, id: u32) -> Result<(), CpuError> {
         let Some(h) = self.dib_header(id)? else {
             return Ok(());
         };
+        let raw = self.dib_raw(id, &h)?;
+        let loaded = if id == self.screen_dib {
+            true
+        } else {
+            self.surfaces.contains_key(&id)
+        };
+        if loaded && self.dib_raw.get(&id) == Some(&raw) {
+            return Ok(());
+        }
         let mut fb = Framebuffer::new(h.width, h.height);
         if h.pixels != 0 && h.width * h.height <= MAX_DIB_PIXELS && h.width > 0 {
-            let palette = if h.depth <= 8 && h.palette != 0 {
-                let mut p = vec![0u8; (h.colors.min(256) * 4) as usize];
-                self.cpu.read_mem(h.palette, &mut p)?;
+            let mut rest = &raw[DIB_SIZE as usize..];
+            let palette: Vec<u32> = if h.depth <= 8 && h.palette != 0 {
+                let (p, tail) = rest.split_at((h.colors.min(256) * 4) as usize);
+                rest = tail;
                 p.as_chunks::<4>()
                     .0
                     .iter()
-                    .map(|c| Rgb::new(c[2], c[1], c[0]))
+                    .map(|c| u32::from(c[2]) << 16 | u32::from(c[1]) << 8 | u32::from(c[0]))
                     .collect()
             } else {
                 Vec::new()
             };
             let row_bytes = (h.width * u32::from(h.depth)).div_ceil(8) as usize;
-            let mut row = vec![0u8; row_bytes];
-            let bounds = fb.bounds();
-            for y in 0..h.height {
-                let addr = h.pixels.wrapping_add_signed(y as i32 * h.pitch);
-                self.cpu.read_mem(addr, &mut row)?;
-                for x in 0..h.width as usize {
-                    let c = match h.depth {
-                        16 => native_to_rgb(u32::from(u16::from_le_bytes([
-                            row[x * 2],
-                            row[x * 2 + 1],
-                        ]))),
-                        24 => Rgb::new(row[x * 3 + 2], row[x * 3 + 1], row[x * 3]),
-                        32 => Rgb::new(row[x * 4 + 2], row[x * 4 + 1], row[x * 4]),
-                        8 => palette
-                            .get(usize::from(row[x]))
-                            .copied()
-                            .unwrap_or(Rgb::BLACK),
-                        _ => Rgb::BLACK,
+            let rows = rest;
+            let width = h.width as usize;
+            for (y, out) in fb.pixels_mut().chunks_exact_mut(width).enumerate() {
+                let row = &rows[y * row_bytes..][..row_bytes];
+                for (x, px) in out.iter_mut().enumerate() {
+                    *px = match h.depth {
+                        16 => native_to_packed(u16::from_le_bytes([row[x * 2], row[x * 2 + 1]])),
+                        24 => {
+                            u32::from(row[x * 3 + 2]) << 16
+                                | u32::from(row[x * 3 + 1]) << 8
+                                | u32::from(row[x * 3])
+                        }
+                        32 => {
+                            u32::from(row[x * 4 + 2]) << 16
+                                | u32::from(row[x * 4 + 1]) << 8
+                                | u32::from(row[x * 4])
+                        }
+                        8 => palette.get(usize::from(row[x])).copied().unwrap_or(0),
+                        // Sub-byte indices, most significant bits first, as in a Windows DIB.
+                        1 | 2 | 4 => {
+                            let bits = usize::from(h.depth);
+                            let byte = row[x * bits / 8];
+                            let shift = 8 - bits - (x * bits % 8);
+                            let index = (byte >> shift) & ((1u8 << bits) - 1);
+                            palette.get(usize::from(index)).copied().unwrap_or(0)
+                        }
+                        _ => 0,
                     };
-                    fb.set_pixel(x as i32, y as i32, c, bounds);
                 }
             }
         }
-        self.surfaces.insert(id, fb);
+        if id == self.screen_dib {
+            // The screen keeps its size whatever the game wrote over the header.
+            if fb.width() == self.screen.width() && fb.height() == self.screen.height() {
+                self.screen = fb;
+            }
+        } else {
+            self.surfaces.insert(id, fb);
+        }
+        self.dib_raw.insert(id, raw);
         Ok(())
+    }
+
+    /// The screen as an `IDIB`, for games that render into the framebuffer themselves: they
+    /// `QueryInterface` the device bitmap for it and write through `pBmp`, calling
+    /// `IDISPLAY_Update` when a frame is ready.
+    ///
+    /// From then on the guest's copy is the truth, like any other DIB: it is read into the host
+    /// screen before each drawing call (which is where `Update` picks the frame up) and written
+    /// back after, so what the game draws itself and what it draws through the API mix.
+    fn screen_dib(&mut self) -> Result<u32, Halt> {
+        if self.screen_dib == 0 {
+            let dib = self.new_dib(self.screen.width(), self.screen.height(), 16)?;
+            self.screen_dib = dib;
+            self.dib_store(dib)?;
+        }
+        Ok(self.screen_dib)
     }
 
     /// Writes a DIB's host framebuffer back to guest memory (16 and 32 bpp; palettized DIBs are
     /// only read).
     pub(super) fn dib_store(&mut self, id: u32) -> Result<(), CpuError> {
-        let (Some(h), Some(fb)) = (self.dib_header(id)?, self.surfaces.get(&id)) else {
+        let fb = if id == self.screen_dib {
+            Some(&self.screen)
+        } else {
+            self.surfaces.get(&id)
+        };
+        let (Some(h), Some(fb)) = (self.dib_header(id)?, fb) else {
             return Ok(());
         };
         if h.pixels == 0
@@ -187,29 +267,186 @@ impl Machine {
         {
             return Ok(());
         }
-        let rows: Vec<Vec<u8>> = (0..h.height as i32)
-            .map(|y| {
-                (0..h.width as i32)
-                    .flat_map(|x| {
-                        let c = fb.pixel(x, y).unwrap_or(Rgb::BLACK);
-                        match h.depth {
-                            16 => (rgb_to_native(c) as u16).to_le_bytes().to_vec(),
-                            _ => vec![c.b, c.g, c.r, 0],
-                        }
-                    })
-                    .collect()
-            })
-            .collect();
-        for (y, row) in rows.iter().enumerate() {
-            self.cpu
-                .write_mem(h.pixels.wrapping_add_signed(y as i32 * h.pitch), row)?;
+        let bytes_per_pixel = usize::from(h.depth / 8);
+        let row_bytes = h.width as usize * bytes_per_pixel;
+        let mut out = vec![0u8; row_bytes * h.height as usize];
+        for (src, dst) in fb
+            .pixels()
+            .iter()
+            .zip(out.chunks_exact_mut(bytes_per_pixel))
+        {
+            let (r, g, b) = ((src >> 16) as u8, (src >> 8) as u8, *src as u8);
+            if bytes_per_pixel == 2 {
+                dst.copy_from_slice(&(rgb_to_native(Rgb::new(r, g, b)) as u16).to_le_bytes());
+            } else {
+                dst.copy_from_slice(&[b, g, r, 0]);
+            }
         }
+        // Rows are contiguous when the pitch is the row itself: one write instead of one each.
+        if h.pitch == row_bytes as i32 {
+            self.cpu.write_mem(h.pixels, &out)?;
+        } else {
+            for (y, row) in out.chunks_exact(row_bytes).enumerate() {
+                self.cpu
+                    .write_mem(h.pixels.wrapping_add_signed(y as i32 * h.pitch), row)?;
+            }
+        }
+        // The host copy now matches guest memory again, so the next load can keep it.
+        let raw = self.dib_raw(id, &h)?;
+        self.dib_raw.insert(id, raw);
         Ok(())
     }
 
-    /// The DIBs a call may touch: the destinations and the object and source arguments.
-    pub(super) fn involved_dibs(&self) -> Vec<u32> {
-        let mut ids = vec![self.display_target, self.gfx_target];
+    /// A copy of the host pixels of a loaded DIB, to tell afterwards whether a call drew on it.
+    pub(super) fn dib_pixels(&self, id: u32) -> Option<Vec<u32>> {
+        let fb = if id == self.screen_dib {
+            &self.screen
+        } else {
+            self.surfaces.get(&id)?
+        };
+        Some(fb.pixels().to_vec())
+    }
+
+    /// A DIB's rows, packed back to back without the pitch padding.
+    fn read_rows(&self, h: &DibHeader, row_bytes: usize) -> Result<Vec<u8>, CpuError> {
+        let mut rows = vec![0u8; row_bytes * h.height as usize];
+        if h.pitch == row_bytes as i32 {
+            self.cpu.read_mem(h.pixels, &mut rows)?;
+        } else {
+            for (y, row) in rows.chunks_exact_mut(row_bytes).enumerate() {
+                self.cpu
+                    .read_mem(h.pixels.wrapping_add_signed(y as i32 * h.pitch), row)?;
+            }
+        }
+        Ok(rows)
+    }
+
+    /// `IBitmap` calls answered straight from guest memory, without bringing the whole DIB to
+    /// the host and back. Games fade and mask images one pixel at a time (`GetPixel`,
+    /// `SetPixels`): with a full round trip per call, Pac-Man's splash fade was quadratic in
+    /// the image size and took minutes.
+    pub(super) fn bitmap_direct(&mut self, name: &str) -> Result<Option<u32>, Halt> {
+        let this = self.arg(0)?;
+        Ok(Some(match name {
+            "RGBToNative" => rgb_to_native(Rgb::from_rgbval(self.arg(1)?)),
+            "NativeToRGB" => native_to_rgb(self.arg(1)?).to_rgbval(),
+            // int GetPixel(IBitmap *, unsigned x, unsigned y, NativeColor *)
+            "GetPixel" => {
+                let Some(at) = self.pixel_addr(this, self.arg(1)?, self.arg(2)?)? else {
+                    return Ok(None);
+                };
+                match at {
+                    Some(addr) => {
+                        let mut b = [0u8; 2];
+                        self.cpu.read_mem(addr, &mut b)?;
+                        self.write_out(self.arg(3)?, u32::from(u16::from_le_bytes(b)))?;
+                        SUCCESS
+                    }
+                    None => EFAILED,
+                }
+            }
+            // int DrawPixel(IBitmap *, unsigned x, unsigned y, NativeColor, AEERasterOp)
+            "DrawPixel" => {
+                let Some(at) = self.pixel_addr(this, self.arg(1)?, self.arg(2)?)? else {
+                    return Ok(None);
+                };
+                if let Some(addr) = at {
+                    let color = self.arg(3)? as u16;
+                    self.cpu.write_mem(addr, &color.to_le_bytes())?;
+                }
+                SUCCESS
+            }
+            // int SetPixels(IBitmap *, unsigned cnt, AEEPoint *, NativeColor, AEERasterOp)
+            "SetPixels" => {
+                let (count, points, color) = (self.arg(1)?, self.arg(2)?, self.arg(3)? as u16);
+                if !self.direct_dib(this)? || count > MAX_DIB_PIXELS {
+                    return Ok(None);
+                }
+                let mut raw = vec![0u8; count as usize * 4];
+                self.cpu.read_mem(points, &mut raw)?;
+                for p in raw.as_chunks::<4>().0 {
+                    let (x, y) = (
+                        i16::from_le_bytes([p[0], p[1]]),
+                        i16::from_le_bytes([p[2], p[3]]),
+                    );
+                    // Points off the bitmap are skipped, as a clipped pixel would be.
+                    if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
+                        && let Some(Some(addr)) = self.pixel_addr(this, x, y)?
+                    {
+                        self.cpu.write_mem(addr, &color.to_le_bytes())?;
+                    }
+                }
+                SUCCESS
+            }
+            _ => return Ok(None),
+        }))
+    }
+
+    /// Whether `id` is a DIB whose pixels can be addressed one by one: 16 bits, with a buffer.
+    fn direct_dib(&self, id: u32) -> Result<bool, CpuError> {
+        Ok(self
+            .dib_header(id)?
+            .is_some_and(|h| h.depth == 16 && h.pixels != 0))
+    }
+
+    /// The guest address of a pixel. The outer `None` means "not a DIB to address directly";
+    /// the inner one, a coordinate outside it.
+    fn pixel_addr(&self, id: u32, x: u32, y: u32) -> Result<Option<Option<u32>>, CpuError> {
+        let Some(h) = self.dib_header(id)? else {
+            return Ok(None);
+        };
+        if h.depth != 16 || h.pixels == 0 {
+            return Ok(None);
+        }
+        if x >= h.width || y >= h.height {
+            return Ok(Some(None));
+        }
+        let row = h.pixels.wrapping_add_signed(y as i32 * h.pitch);
+        Ok(Some(Some(row + x * 2)))
+    }
+
+    /// The DIBs a call may touch: the destinations and the object and source arguments. None
+    /// for the methods that never read or write pixels — with the screen itself a DIB, every
+    /// sync is a full-screen copy each way.
+    pub(super) fn involved_dibs(&self, method: &str) -> Vec<u32> {
+        const NO_PIXELS: &[&str] = &[
+            "AddRef",
+            "Release",
+            "QueryInterface",
+            "GetInfo",
+            "SetTransparencyColor",
+            "GetTransparencyColor",
+            "CreateCompatibleBitmap",
+            "RGBToNative",
+            "NativeToRGB",
+            "SetColor",
+            "GetColor",
+            "SetClipRect",
+            "GetClipRect",
+            "GetFontMetrics",
+            "MeasureText",
+            "MeasureTextEx",
+            "GetDeviceBitmap",
+            "SetDestination",
+            "GetDestination",
+            "SetFillColor",
+            "SetFillMode",
+            "SetStrokeStyle",
+            "SetBackground",
+            "SetClip",
+            "GetClip",
+            "SetParm",
+            "SetDrawSize",
+            "SetOffset",
+            "SetFrameCount",
+            "SetAnimationRate",
+            "Notify",
+        ];
+        if NO_PIXELS.contains(&method) {
+            return Vec::new();
+        }
+        // The screen's own DIB takes part in every drawing call: the default destination is it.
+        let mut ids = vec![self.display_target, self.gfx_target, self.screen_dib];
         ids.extend([self.arg(0), self.arg(5)].into_iter().flatten());
         ids.retain(|id| self.dibs.contains(id));
         ids.sort_unstable();
@@ -217,26 +454,40 @@ impl Machine {
         ids
     }
 
-    /// A new 16-bit DIB in guest memory: the struct, then the pixels.
-    fn new_dib(&mut self, width: u32, height: u32) -> Result<u32, Halt> {
-        let pitch = (width * 2 + 3) & !3;
-        let Some(addr) = self.heap.alloc(DIB_SIZE + pitch * height) else {
+    /// A new DIB in guest memory: the struct, the palette when there is one, then the pixels.
+    ///
+    /// The depth is the caller's: a game that asks `CreateDIBitmap` for 8 bits then points
+    /// `pBmp` and `pRGB` at its own indexed data and trusts `nDepth` and `nPitch` to be the
+    /// ones it asked for. Answering 16 bits regardless made every sprite of Orcs & Elves noise.
+    fn new_dib(&mut self, width: u32, height: u32, depth: u8) -> Result<u32, Halt> {
+        let depth = match depth {
+            1 | 2 | 4 | 8 | 16 | 24 | 32 => depth,
+            _ => 16,
+        };
+        let pitch = ((width * u32::from(depth)).div_ceil(8) + 3) & !3;
+        let colors = if depth <= 8 { 1u32 << depth } else { 0 };
+        let size = DIB_SIZE + colors * 4 + pitch * height;
+        let Some(addr) = self.heap.alloc(size) else {
             return Ok(0);
         };
-        let mut b = vec![0u8; (DIB_SIZE + pitch * height) as usize];
+        let mut b = vec![0u8; size as usize];
         b[0..4].copy_from_slice(&vtable_addr(Interface::Bitmap).to_le_bytes());
+        let palette = if colors > 0 { addr + DIB_SIZE } else { 0 };
         let pixels = if width * height > 0 {
-            addr + DIB_SIZE
+            addr + DIB_SIZE + colors * 4
         } else {
             0
         };
         b[DIB_PBMP as usize..][..4].copy_from_slice(&pixels.to_le_bytes());
-        b[DIB_TRANSPARENT as usize..][..4].copy_from_slice(&DEFAULT_TRANSPARENT.to_le_bytes());
+        b[DIB_PRGB as usize..][..4].copy_from_slice(&palette.to_le_bytes());
+        let transparent = if colors > 0 { 0 } else { DEFAULT_TRANSPARENT };
+        b[DIB_TRANSPARENT as usize..][..4].copy_from_slice(&transparent.to_le_bytes());
         b[DIB_CX as usize..][..2].copy_from_slice(&(width as u16).to_le_bytes());
         b[DIB_CX as usize + 2..][..2].copy_from_slice(&(height as u16).to_le_bytes());
         b[DIB_PITCH as usize..][..2].copy_from_slice(&(pitch as u16).to_le_bytes());
-        b[DIB_DEPTH as usize] = 16;
-        b[DIB_SCHEME as usize] = IDIB_COLORSCHEME_565;
+        b[DIB_CNTRGB as usize..][..2].copy_from_slice(&(colors as u16).to_le_bytes());
+        b[DIB_DEPTH as usize] = depth;
+        b[DIB_SCHEME as usize] = if depth == 16 { IDIB_COLORSCHEME_565 } else { 0 };
         self.cpu.write_mem(addr, &b)?;
         self.dibs.insert(addr);
         Ok(addr)
@@ -295,7 +546,7 @@ impl Machine {
                 if w * h > MAX_DIB_PIXELS {
                     return Ok(Some(EFAILED));
                 }
-                let dib = self.new_dib(w, h)?;
+                let dib = self.new_dib(w, h, self.arg(2)? as u8)?;
                 self.write_out(out, dib)?;
                 if dib == 0 { EFAILED } else { SUCCESS }
             }
@@ -340,10 +591,18 @@ impl Machine {
             // int QueryInterface(IBitmap *, AEECLSID, void **): a DIB is its own IDIB and IBitmap.
             "QueryInterface" => {
                 let (iid, out) = (self.arg(1)?, self.arg(2)?);
-                let found =
-                    matches!(iid, AEECLSID_DIB | AEEIID_BITMAP) && self.dibs.contains(&this);
-                self.write_out(out, if found { this } else { 0 })?;
-                if found { SUCCESS } else { ECLASSNOTSUPPORT }
+                let object = match iid {
+                    AEECLSID_DIB | AEEIID_BITMAP if self.dibs.contains(&this) => this,
+                    AEEIID_BITMAP if this == self.device_bitmap => this,
+                    AEECLSID_DIB if this == self.device_bitmap => self.screen_dib()?,
+                    _ => 0,
+                };
+                self.write_out(out, object)?;
+                if object != 0 {
+                    SUCCESS
+                } else {
+                    ECLASSNOTSUPPORT
+                }
             }
             "RGBToNative" => rgb_to_native(Rgb::from_rgbval(self.arg(1)?)),
             "NativeToRGB" => native_to_rgb(self.arg(1)?).to_rgbval(),
@@ -384,14 +643,38 @@ impl Machine {
                 SUCCESS
             }
             // int FillRect(IBitmap *, const AEERect *, NativeColor, AEERasterOp)
+            // int FillRect(IBitmap *, const AEERect *, NativeColor, AEERasterOp)
+            //
+            // Only `AEE_RO_COPY` and `AEE_RO_XOR` are valid (`IBITMAP_FillRect`); anything else
+            // is `EUNSUPPORTED` and draws nothing. Orcs & Elves fills the whole screen with
+            // `AEE_RO_TRANSPARENT` and color 0 every frame — painting it, as zeebx-emu once did
+            // for Bejeweled Twist, leaves a black screen.
             "FillRect" => {
                 let Some(r) = self.read_rect(self.arg(1)?)? else {
                     return Ok(Some(EFAILED));
                 };
-                let c = native_to_rgb(self.arg(2)?);
-                self.surface_or_screen(this).fill_rect(r, c, bounds);
+                let (color, rop) = (self.arg(2)?, self.arg(3)?);
+                let c = native_to_rgb(color);
+                match rop {
+                    AEE_RO_COPY => self.surface_or_screen(this).fill_rect(r, c, bounds),
+                    AEE_RO_XOR => {
+                        let fb = self.surface_or_screen(this);
+                        let width = fb.width() as i32;
+                        if let Some(r) = r.intersect(bounds) {
+                            let mask = native_to_packed(color as u16);
+                            for y in r.y..r.y + r.h {
+                                let row = &mut fb.pixels_mut()[(y * width) as usize..];
+                                for px in &mut row[r.x as usize..(r.x + r.w) as usize] {
+                                    *px ^= mask;
+                                }
+                            }
+                        }
+                    }
+                    _ => return Ok(Some(EUNSUPPORTED)),
+                }
                 SUCCESS
             }
+
             // int BltIn(IBitmap *dst, int x, int y, int dx, int dy, IBitmap *src, int xs, int ys,
             //           AEERasterOp) — and BltOut, the same with source and destination swapped.
             "BltIn" | "BltOut" => {
@@ -443,7 +726,9 @@ impl Machine {
                 if w == 0 || h == 0 || w * h > MAX_DIB_PIXELS {
                     return Ok(Some(EFAILED));
                 }
-                let dib = self.new_dib(w, h)?;
+                // Compatible with the screen, which is RGB565.
+                let dib = self.new_dib(w, h, 16)?;
+
                 self.write_out(out, dib)?;
                 if dib == 0 { EFAILED } else { SUCCESS }
             }

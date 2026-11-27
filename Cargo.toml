@@ -34,6 +34,9 @@ dynarmic = "0.1.3"
 png = "0.18"
 # Games distributed as .zip. Read-only use, deflate only: what packers produce. MIT.
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# Inflate for IUnzipAStream: games ship levels gzipped. Already in the tree through png and zip.
+# MIT/Apache-2.0.
+flate2 = "1"
 # 8x8 glyphs for text until handset fonts are emulated. MIT, data only.
 font8x8 = "0.3"
 

@@ -274,6 +274,16 @@ impl Framebuffer {
         }
     }
 
+    /// The pixels as `0x00RRGGBB`, row by row: for bulk conversions that would cost a bounds
+    /// check per pixel through [`Framebuffer::pixel`].
+    pub fn pixels(&self) -> &[u32] {
+        &self.pixels
+    }
+
+    pub fn pixels_mut(&mut self) -> &mut [u32] {
+        &mut self.pixels
+    }
+
     pub fn pixel(&self, x: i32, y: i32) -> Option<Rgb> {
         self.bounds()
             .contains(x, y)

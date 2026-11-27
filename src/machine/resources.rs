@@ -7,24 +7,55 @@ use super::{Halt, ImageObject, Machine};
 use crate::cpu::CpuBackend;
 use crate::video::Image;
 
+/// How many missing bytes at the end of a `.bar` are forgiven.
+const BAR_TAIL_SLACK: usize = 4096;
+
 impl Machine {
     /// The resource file named by the guest string at `name_ptr`, parsed once and cached.
     fn res_file(&mut self, name_ptr: u32) -> Result<Option<&ResFile>, Halt> {
         let name = String::from_utf8_lossy(&self.cstr(name_ptr)?).into_owned();
-        let Some(path) = self.vfs.resolve(&name) else {
+        let found = self.vfs.resolve(&name).filter(|p| p.is_file());
+        let Some(path) = found.or_else(|| self.renamed_resource(&name)) else {
             self.missing(name);
             return Ok(None);
         };
         if !self.resources.contains_key(&path) {
-            let parsed = std::fs::read(&path)
-                .ok()
-                .and_then(|d| ResFile::parse(d).ok());
+            let parsed = std::fs::read(&path).ok().and_then(|data| {
+                ResFile::parse(data.clone()).ok().or_else(|| {
+                    // Some dumps lost the last bytes of the last resource (pac.bar ends two
+                    // bytes before its own table says). The handset read what was there; the
+                    // parser wants the declared size, so the tail is filled with zeros.
+                    let mut padded = data;
+                    padded.resize(padded.len() + BAR_TAIL_SLACK, 0);
+                    ResFile::parse(padded).ok()
+                })
+            });
             if parsed.is_none() {
                 self.missing(name);
             }
             self.resources.insert(path.clone(), parsed);
         }
         Ok(self.resources.get(&path).and_then(Option::as_ref))
+    }
+
+    /// The module's own `.bar` standing in for one that does not exist.
+    ///
+    /// Dumps often rename a package — `pac_man` became `pac.mod`, `pac.bar`, `pac.mif` — while
+    /// the name compiled into the module stays the old one, and the game reports "out of
+    /// memory" when its resources do not load. A `.bar` named after the module, asked for under
+    /// a name that exists nowhere, is that file; the substitution goes to the log.
+    fn renamed_resource(&mut self, name: &str) -> Option<std::path::PathBuf> {
+        if !name.to_ascii_lowercase().ends_with(".bar") || name.contains(['/', '\\']) {
+            return None;
+        }
+        let own = format!("{}.bar", self.config.module_name);
+        let path = self.vfs.resolve(&own).filter(|p| p.is_file())?;
+        let line =
+            format!("[brewx] {name} não existe; usando {own}, o recurso com o nome do módulo");
+        if !self.report.log.contains(&line) {
+            self.log(line);
+        }
+        Some(path)
     }
 
     /// `void *ISHELL_LoadResData(IShell *, const char *file, uint16 id, ResType type)` and the

@@ -46,6 +46,7 @@ name = "brewx"
 version = "0.1.0"
 dependencies = [
  "dynarmic",
+ "flate2",
  "font8x8",
  "png",
  "zeebx-core",

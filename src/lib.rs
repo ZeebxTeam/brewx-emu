@@ -144,6 +144,11 @@ pub fn start(pkg: &Package, config: &LaunchConfig) -> Result<(Resolved, machine:
         resolution: resolved.resolution.value,
         heap_size: zeebx_core::layout::DEFAULT_HEAP_SIZE,
         app_dir,
+        module_name: pkg
+            .module
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default(),
         data_dir: default_data_dir().join("data").join(&pkg.name),
     };
     let machine =

@@ -27,7 +27,10 @@ impl Machine {
         let a = |m: &Self, n| m.arg(n);
         let value = match name {
             "malloc" => {
-                let size = a(self, 0)?;
+                // `MALLOC(n | ALLOC_NO_ZMEM)` is valid too: the flag only waives the zero fill,
+                // and read as part of the size it turned NFS Undercover's first allocation into
+                // a 2 GiB request and a null pointer.
+                let size = a(self, 0)? & !ALLOC_NO_ZMEM;
                 self.malloc(size)?
             }
             "free" | "sysfree" => {

@@ -13,6 +13,7 @@ mod display;
 mod files;
 mod helpers;
 pub mod legacy;
+mod media;
 mod resources;
 mod shell;
 mod stream;
@@ -113,6 +114,8 @@ pub struct MachineConfig {
     pub heap_size: usize,
     /// The module's folder: relative paths (`game.bar`) resolve here.
     pub app_dir: PathBuf,
+    /// The module's file name without `.mod`.
+    pub module_name: String,
     /// Where the game's writes go; the package itself is never modified.
     pub data_dir: PathBuf,
 }
@@ -264,6 +267,8 @@ pub struct Machine {
     images: HashMap<u32, ImageObject>,
     /// The screen as an `IBitmap` (0 until a game asks for it).
     device_bitmap: u32,
+    /// The screen as an `IDIB` in guest memory, once a game asked for it (see `bitmap.rs`).
+    screen_dib: u32,
     /// `IDisplay` / `IGraphics` destinations; 0 is the screen.
     display_target: u32,
     gfx_target: u32,
@@ -271,13 +276,20 @@ pub struct Machine {
     dibs: HashSet<u32>,
     /// Host copies of DIBs, loaded around each call that touches them.
     surfaces: HashMap<u32, Framebuffer>,
+    /// The guest bytes each host copy in `surfaces` was converted from.
+    dib_raw: HashMap<u32, Vec<u8>>,
     /// `IMemAStream`s: guest buffer, size and read position.
     streams: HashMap<u32, stream::MemStream>,
+    unzips: HashMap<u32, stream::UnzipStream>,
+    /// `IMedia` objects and their `MM_STATE_*`.
+    media: HashMap<u32, u32>,
     /// Native bitmaps from `CONVERTBMP` (`SetupNativeImage`), the source of `IDISPLAY_BitBlt`.
     bitmaps: HashMap<u32, Rc<Image>>,
     resources: HashMap<PathBuf, Option<ResFile>>,
     vfs: Vfs,
     files: HashMap<u32, files::OpenFile>,
+    /// `IFILEMGR_GetLastError`.
+    file_error: u32,
     /// `IMenuCtl`, `IStatic` and `ITextCtl` objects.
     controls: HashMap<u32, controls::Control>,
     /// Open `IDatabase`s and the `IDBRecord`s handed out from them.
@@ -358,14 +370,20 @@ impl Machine {
             images: HashMap::new(),
             bitmaps: HashMap::new(),
             streams: HashMap::new(),
+            unzips: HashMap::new(),
+            media: HashMap::new(),
             device_bitmap: 0,
+            screen_dib: 0,
             display_target: 0,
             gfx_target: 0,
             dibs: HashSet::new(),
             surfaces: HashMap::new(),
+            dib_raw: HashMap::new(),
+
             resources: HashMap::new(),
             vfs,
             files: HashMap::new(),
+            file_error: SUCCESS,
             controls: HashMap::new(),
             databases: HashMap::new(),
             records: HashMap::new(),
@@ -692,15 +710,24 @@ impl Machine {
             iface,
             Interface::Display | Interface::Graphics | Interface::Image | Interface::Bitmap
         );
+        if iface == Interface::Bitmap
+            && let Some(value) = self.bitmap_direct(method)?
+        {
+            return Ok(self.answer(Some(value), slot, name));
+        }
         // DIBs live in guest memory: bring the ones this call may touch to the host, and
         // write them back after.
         let dibs = if draws {
-            self.involved_dibs()
+            self.involved_dibs(method)
         } else {
             Vec::new()
         };
+        // What each DIB looked like when loaded: one only read (a blit's source) is not
+        // written back, which for a large sprite sheet was most of the cost of a blit.
+        let mut before = Vec::with_capacity(dibs.len());
         for &id in &dibs {
             self.dib_load(id)?;
+            before.push(self.dib_pixels(id));
         }
         let served = match iface {
             Interface::Helpers => self.helper(slot)?,
@@ -720,10 +747,14 @@ impl Machine {
             Interface::Heap => self.heap_method(method)?,
             Interface::License => self.license_method(method)?,
             Interface::MemAStream => self.memstream_method(method)?,
+            Interface::UnzipStream => self.unzip_method(method)?,
+            Interface::Media => self.media_method(method)?,
             _ => None,
         };
-        for &id in &dibs {
-            self.dib_store(id)?;
+        for (&id, before) in dibs.iter().zip(before) {
+            if self.dib_pixels(id) != before {
+                self.dib_store(id)?;
+            }
         }
         Ok(self.answer(served, slot, name))
     }

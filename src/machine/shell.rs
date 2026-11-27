@@ -53,6 +53,8 @@ fn interface_for(clsid: u32) -> Option<Interface> {
         AEECLSID_WINBMP | AEECLSID_GIF | AEECLSID_PNG | AEECLSID_JPEG => Interface::Image,
         AEECLSID_WEB => Interface::Web,
         AEECLSID_MEDIAUTIL => Interface::MediaUtil,
+        c if super::media::is_player_class(c) => Interface::Media,
+
         _ => return None,
     })
 }

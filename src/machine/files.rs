@@ -23,6 +23,8 @@ const SEEK_CURRENT: u32 = 2;
 const FILE_INFO_NAME: u32 = 12;
 const FILE_NAME_LEN: usize = 64;
 /// What `GetFreeSpace` reports: generous for a handset, small enough for 32-bit math.
+/// `FILE_ERROR + 0` (`AEEError.h`), next to `EFILENOEXISTS`.
+const EFILEEXISTS: u32 = 0x100;
 pub(super) const FREE_SPACE: u32 = 4 * 1024 * 1024;
 /// Largest single read or write; anything bigger is garbage from the game.
 const MAX_IO: u32 = 16 * 1024 * 1024;
@@ -38,7 +40,7 @@ impl Machine {
     }
 
     pub(super) fn filemgr_method(&mut self, name: &str) -> Result<Option<u32>, Halt> {
-        Ok(Some(match name {
+        let value = match name {
             // IFile *OpenFile(IFileMgr *, const char *path, OpenFileMode mode)
             "OpenFile" => {
                 let (path, mode) = (self.guest_path(self.arg(1)?)?, self.arg(2)?);
@@ -49,10 +51,16 @@ impl Machine {
                         object
                     }
                     None => {
+                        let exists = self.vfs.resolve(&path).is_some_and(|p| p.exists());
+                        self.file_error = if mode & OFM_CREATE != 0 && exists {
+                            EFILEEXISTS
+                        } else {
+                            EFILENOEXISTS
+                        };
                         if mode & OFM_CREATE == 0 {
                             self.missing(path);
                         }
-                        0
+                        return Ok(Some(0));
                     }
                 }
             }
@@ -100,9 +108,18 @@ impl Machine {
                 self.write_out(self.arg(1)?, FREE_SPACE)?;
                 FREE_SPACE
             }
-            "GetLastError" => EFILENOEXISTS,
+            // The error of the last operation, success included: games create a file, reopen
+            // it and ask this to decide whether the handset can save at all. Answering an error
+            // every time made NFS Undercover report a full file system.
+            "GetLastError" => return Ok(Some(self.file_error)),
             _ => return Ok(None),
-        }))
+        };
+        // Every other method returns its error code, or an object or size on success.
+        self.file_error = match name {
+            "OpenFile" | "GetFreeSpace" => SUCCESS,
+            _ => value,
+        };
+        Ok(Some(value))
     }
 
     fn open(&self, guest: &str, mode: u32) -> Option<fs::File> {
@@ -161,6 +178,16 @@ impl Machine {
         b[12..12 + len].copy_from_slice(&base.as_bytes()[..len]);
         self.cpu.write_mem(out, &b)?;
         Ok(())
+    }
+
+    /// The bytes from the current position to the end of an open file.
+    pub(super) fn file_rest(&mut self, object: u32) -> Option<Vec<u8>> {
+        let mut bytes = Vec::new();
+        let file = &mut self.files.get_mut(&object)?.file;
+        Read::take(file, u64::from(MAX_IO))
+            .read_to_end(&mut bytes)
+            .ok()?;
+        Some(bytes)
     }
 
     pub(super) fn file_method(&mut self, name: &str) -> Result<Option<u32>, Halt> {

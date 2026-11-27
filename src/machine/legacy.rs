@@ -33,6 +33,7 @@ pub enum Legacy {
     NetMgr,
     Socket,
     Sprite,
+    AddrBook,
 }
 
 /// `IControl` (`DECLARE_ICONTROL` in `AEE.h`): the nine methods every handset control starts
@@ -221,9 +222,31 @@ const SPRITE: &[&str] = &[
     "DrawTiles",
 ];
 
+/// `AEEAddrBook.h` (BREW 2.1): the phone book, which a game only touches to offer "send to a
+/// friend".
+const ADDR_BOOK: &[&str] = &[
+    "AddRef",
+    "Release",
+    "EnumCategoryInit",
+    "EnumNextCategory",
+    "EnumFieldsInfoInit",
+    "EnumNextFieldsInfo",
+    "CreateRec",
+    "GetNumRecs",
+    "RemoveAllRecs",
+    "GetRecByID",
+    "EnumRecInit",
+    "EnumNextRec",
+    "GetLastError",
+    "SetProperties",
+    "GetProperties",
+    "GetCategoryName",
+    "GetFieldName",
+];
+
 impl Legacy {
     /// In vtable order: the position is the interface's index.
-    pub const ALL: [Legacy; 11] = [
+    pub const ALL: [Legacy; 12] = [
         Self::SoundPlayer,
         Self::MenuCtl,
         Self::TextCtl,
@@ -235,6 +258,7 @@ impl Legacy {
         Self::NetMgr,
         Self::Socket,
         Self::Sprite,
+        Self::AddrBook,
     ];
 
     pub fn name(self) -> &'static str {
@@ -250,6 +274,7 @@ impl Legacy {
             Self::NetMgr => "INetMgr",
             Self::Socket => "ISocket",
             Self::Sprite => "ISprite",
+            Self::AddrBook => "IAddrBook",
         }
     }
 
@@ -266,6 +291,7 @@ impl Legacy {
             Self::NetMgr => NET_MGR,
             Self::Socket => SOCKET,
             Self::Sprite => SPRITE,
+            Self::AddrBook => ADDR_BOOK,
         }
     }
 
@@ -286,6 +312,8 @@ impl Legacy {
             0x0100_1007 => Self::Tapi,
             0x0100_102e | 0x0100_1105 => Self::NetMgr,
             0x0100_1028 => Self::Sprite,
+            0x0100_2017 => Self::AddrBook,
+
             _ => return None,
         })
     }
