@@ -128,14 +128,47 @@ pub fn resolution(pkg: &Package) -> Detection<Resolution> {
     // Splash and background art fill the screen; buttons and sprites match no preset and drop
     // out on their own. With a name hint, only screens that have that side count.
     let mut hits: HashMap<Resolution, usize> = HashMap::new();
+    // Images exactly as wide as some screen, for when nothing fills one, and the widest piece of
+    // art that is not a strip (animation frames side by side), which no screen can be narrower
+    // than.
+    let mut widths: HashMap<u32, usize> = HashMap::new();
+    let mut widest = 0;
+    let own_stem = pkg.module.file_stem().map(|s| s.to_ascii_lowercase());
     for path in pkg.resources.iter().chain([&pkg.module]) {
         let Ok(data) = fs::read(path) else { continue };
-        for (w, h) in images::sniff_dimensions(&data) {
-            if let Some(screen) = Resolution::screen_for_image(w, h)
-                && hint.is_none_or(|n| screen.has_side(n))
-            {
-                *hits.entry(screen).or_default() += 1;
+        let dims = images::sniff_dimensions(&data);
+        // A resource file named after something else than the module that holds art larger
+        // than a screen on both sides is a splash pack shipped for every handset: Namco's
+        // carries the same logo from 384x400 down to 128x114, and that last one made Pac-Man
+        // (240x320) a 128x128 game. The module's own `.bar` can hold art for several screens
+        // too (Pac-Man Golf), and then each still counts.
+        let shared = path.file_stem().map(|s| s.to_ascii_lowercase()) != own_stem;
+        let pack_for = |screen: Resolution| {
+            shared
+                && dims
+                    .iter()
+                    .any(|&(w, h)| w > u32::from(screen.width) && h > u32::from(screen.height))
+        };
+        let mut is_pack = false;
+        for &(w, h) in &dims {
+            let screen =
+                Resolution::screen_for_image(w, h).filter(|s| hint.is_none_or(|n| s.has_side(n)));
+            match screen {
+                Some(screen) if pack_for(screen) => is_pack = true,
+                Some(screen) => *hits.entry(screen).or_default() += 1,
+                None => {
+                    if h * 8 >= w && Resolution::PRESETS.iter().any(|p| u32::from(p.width) == w) {
+                        *widths.entry(w).or_default() += 1;
+                    }
+                }
             }
+        }
+        if is_pack {
+            let file = path.file_name().unwrap_or_default().to_string_lossy();
+            evidence.push(format!("{file}: arte para várias telas, ignorada"));
+        } else {
+            let art = dims.iter().filter(|&&(w, h)| w <= 2 * h).map(|&(w, _)| w);
+            widest = widest.max(art.max().unwrap_or(0));
         }
     }
     let best = hits
@@ -146,6 +179,24 @@ pub fn resolution(pkg: &Package) -> Detection<Resolution> {
         evidence.push(format!(
             "{n} imagem(ns) de tela cheia para {r} nos recursos"
         ));
+        return Detection {
+            value: r,
+            confidence: Confidence::Weak,
+            evidence,
+        };
+    }
+
+    // Title bars and backgrounds span the whole width even when nothing is full screen: two or
+    // more images of a screen's exact width point at its usual screen.
+    let best_width = widths
+        .iter()
+        .filter(|&(_, &n)| n >= 2)
+        .filter(|&(&w, _)| widest <= w)
+        .filter_map(|(&w, &n)| Some((Resolution::for_width(u16::try_from(w).ok()?)?, w, n)))
+        .filter(|(r, ..)| hint.is_none_or(|n| r.has_side(n)))
+        .max_by_key(|&(r, _, n)| (n, r.area()));
+    if let Some((r, w, n)) = best_width {
+        evidence.push(format!("{n} imagem(ns) com a largura de tela {w}"));
         return Detection {
             value: r,
             confidence: Confidence::Weak,
@@ -260,6 +311,23 @@ mod tests {
         s.file("disk_240x320/x/y/game/a.mod", b"");
         let pkg = single(&s, "disk_240x320/x/y/game");
         assert_eq!(resolution(&pkg).confidence, Confidence::Fallback);
+    }
+
+    #[test]
+    fn multi_screen_splash_packs_do_not_count() {
+        let s = Scratch::new();
+        // One file with the same logo for a small screen and a large one: no screen of its own.
+        let mut pack = png_header(128, 114);
+        pack.extend(png_header(384, 400));
+        s.file("jogo/splash.bar", &pack);
+        // The game's own art: full-width bars of a 240 screen.
+        let mut own = png_header(240, 150);
+        own.extend(png_header(240, 80));
+        s.file("jogo/jogo.bar", &own);
+        s.file("jogo/jogo.mod", b"");
+        let found = resolution(&single(&s, "jogo"));
+        assert_eq!(found.value, Resolution::new(240, 320));
+        assert_eq!(found.confidence, Confidence::Weak);
     }
 
     #[test]

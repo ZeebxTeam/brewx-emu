@@ -80,6 +80,20 @@ impl Resolution {
         })
     }
 
+    /// The usual screen for an image exactly this wide. Unlike [`Resolution::for_hint`], 320 is
+    /// a landscape screen here: an image 320 wide does not fit a portrait 240x320.
+    pub fn for_width(w: u16) -> Option<Resolution> {
+        Some(match w {
+            128 => Self::new(128, 160),
+            132 => Self::new(132, 176),
+            176 => Self::new(176, 220),
+            208 => Self::new(208, 208),
+            240 => Self::new(240, 320),
+            320 => Self::new(320, 240),
+            _ => return None,
+        })
+    }
+
     /// Whether `n` is one of this screen's sides; used to keep image evidence consistent with a
     /// name hint.
     pub fn has_side(self, n: u16) -> bool {

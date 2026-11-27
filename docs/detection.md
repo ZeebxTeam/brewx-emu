@@ -43,8 +43,17 @@ hints.
    least 85% — splash art leaves room for the annunciator bar (176x205..207, 240x298 and 240x378
    in the real dumps). With a name hint, only screens with that side count. The most frequent wins
    (tie: the larger) → `Weak`.
-4. A name hint with no matching image → its usual screen, `Weak`.
-5. **Fallback: 176x220.**
+   A `.bar` named after something else than the module that also holds art larger than that
+   screen on both sides is a **splash pack** shipped for every handset, and its images do not
+   count: Namco's carries one logo from 384x400 down to 128x114, which made Pac-Man (240x320) a
+   128x128 game. The module's own `.bar` may hold art for several screens (Pac-Man Golf) and
+   still counts.
+4. **Full-width images**: with no full-screen image, two or more images exactly as wide as a
+   screen (title bars, backgrounds) → that width's usual screen (`320` is the landscape
+   320x240 here), `Weak` — unless some non-strip art (width ≤ 2 × height) is wider, which no
+   screen of that width could show.
+5. A name hint with no matching image → its usual screen, `Weak`.
+6. **Fallback: 176x220.**
 
 ### Current results on `roms/` (87 packages)
 
