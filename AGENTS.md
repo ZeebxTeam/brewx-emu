@@ -108,7 +108,7 @@ No ports or dev server.
 3. ~~First playable game: framebuffer, IDisplay/IGraphics/IImage/IBitmap/IDIB, `.bar`
    resources, files, memory streams, keys; Qt shows frames and takes the keyboard~~
 4. Backlog by reach (`run roms/_extracted`): sound (`ISoundPlayer`, `ISound`, `IMedia`),
-   `IFileMgr` enumeration and rename, `ITAPI`, text input in `ITextCtl`, fonts (`IFont`, menus
+   `ITAPI`, text input in `ITextCtl`, fonts (`IFont`, menus
    without text), clipping glitches, BCI images, `GetDeviceInfoEx` items
 5. Per-version differences found by the sweep (vtables, `AEEDeviceInfo`, class IDs)
 6. Per-game persistence of the chosen settings

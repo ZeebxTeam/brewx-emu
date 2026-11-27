@@ -103,6 +103,67 @@ impl Machine {
                     _ => EFAILED,
                 }
             }
+            // int Rename(IFileMgr *, const char *pszSrc, const char *pszDest)
+            //
+            // The package is read-only underneath: a package file is copied to the new name in
+            // the writable layer, a file of the game's own is moved.
+            "Rename" => {
+                let from = self.guest_path(self.arg(1)?)?;
+                let to = self.guest_path(self.arg(2)?)?;
+                let source = self.vfs.resolve(&from).filter(|p| p.is_file());
+                match (source, self.vfs.writable(&to)) {
+                    (Some(_), Some(dest)) if dest.exists() => EFILEEXISTS,
+                    (Some(source), Some(dest)) => {
+                        if let Some(parent) = dest.parent() {
+                            let _ = fs::create_dir_all(parent);
+                        }
+                        let moved = if self.vfs.is_writable_path(&source) {
+                            fs::rename(&source, &dest).is_ok()
+                        } else {
+                            fs::copy(&source, &dest).is_ok()
+                        };
+                        if moved { SUCCESS } else { EFAILED }
+                    }
+                    _ => EFILENOEXISTS,
+                }
+            }
+            // int EnumInit(IFileMgr *, const char *pszDir, boolean bDirs): the entries come out
+            // of `EnumNext` one by one, the game's own files together with the package's.
+            "EnumInit" => {
+                let dir = self.guest_path(self.arg(1)?)?;
+                let dirs = self.arg(2)? & 0xff != 0;
+                let mut seen = std::collections::BTreeMap::new();
+                let layers = [self.vfs.resolve_dir(&dir), self.vfs.writable_dir(&dir)];
+                for layer in layers.into_iter().flatten() {
+                    let Ok(entries) = fs::read_dir(&layer) else {
+                        continue;
+                    };
+                    for entry in entries.flatten() {
+                        let Ok(meta) = entry.metadata() else { continue };
+                        if meta.is_dir() != dirs {
+                            continue;
+                        }
+                        let name = entry.file_name().to_string_lossy().into_owned();
+                        // BREW names the entry with its directory, as the game passed it.
+                        let full = match dir.trim_end_matches('/') {
+                            "" => name,
+                            d => format!("{d}/{name}"),
+                        };
+                        seen.insert(full, meta.len() as u32);
+                    }
+                }
+                self.enumeration = seen.into_iter().map(|(n, s)| (n, s, dirs)).collect();
+                SUCCESS
+            }
+            // boolean EnumNext(IFileMgr *, FileInfo *)
+            "EnumNext" => match self.enumeration.pop_front() {
+                Some((name, size, dir)) => {
+                    let out = self.arg(1)?;
+                    self.write_file_entry(out, &name, size, dir)?;
+                    return Ok(Some(1));
+                }
+                None => return Ok(Some(0)),
+            },
             // uint32 GetFreeSpace(IFileMgr *, uint32 *pdwTotal)
             "GetFreeSpace" => {
                 self.write_out(self.arg(1)?, FREE_SPACE)?;
@@ -116,7 +177,7 @@ impl Machine {
         };
         // Every other method returns its error code, or an object or size on success.
         self.file_error = match name {
-            "OpenFile" | "GetFreeSpace" => SUCCESS,
+            "OpenFile" | "GetFreeSpace" | "EnumInit" => SUCCESS,
             _ => value,
         };
         Ok(Some(value))
@@ -156,6 +217,25 @@ impl Machine {
             .append(intent == OpenIntent::Append)
             .open(&target.path)
             .ok()
+    }
+
+    /// A `FileInfo` with `szName` as given, path included: what `EnumNext` reports.
+    fn write_file_entry(
+        &mut self,
+        out: u32,
+        name: &str,
+        size: u32,
+        dir: bool,
+    ) -> Result<(), CpuError> {
+        if out == 0 {
+            return Ok(());
+        }
+        let mut b = vec![0u8; FILE_INFO_NAME as usize + FILE_NAME_LEN];
+        b[0] = if dir { 0x10 } else { 0 };
+        b[8..12].copy_from_slice(&size.to_le_bytes());
+        let len = name.len().min(FILE_NAME_LEN - 1);
+        b[12..12 + len].copy_from_slice(&name.as_bytes()[..len]);
+        self.cpu.write_mem(out, &b)
     }
 
     fn write_file_info(

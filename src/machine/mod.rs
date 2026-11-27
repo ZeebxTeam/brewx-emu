@@ -290,6 +290,8 @@ pub struct Machine {
     files: HashMap<u32, files::OpenFile>,
     /// `IFILEMGR_GetLastError`.
     file_error: u32,
+    /// What `IFILEMGR_EnumNext` has left to report: name, size and whether it is a directory.
+    enumeration: VecDeque<(String, u32, bool)>,
     /// `IMenuCtl`, `IStatic` and `ITextCtl` objects.
     controls: HashMap<u32, controls::Control>,
     /// Open `IDatabase`s and the `IDBRecord`s handed out from them.
@@ -384,6 +386,8 @@ impl Machine {
             vfs,
             files: HashMap::new(),
             file_error: SUCCESS,
+            enumeration: VecDeque::new(),
+
             controls: HashMap::new(),
             databases: HashMap::new(),
             records: HashMap::new(),
