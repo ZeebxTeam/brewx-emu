@@ -23,6 +23,8 @@ opções:
   --resolution <LxA>      auto (padrão) ou ex. 176x220
   --frames <n>            callbacks de timer a disparar depois do início (padrão 300)
   --screenshot <png>      com um pacote só, salva a tela final
+  --audio <wav>           com um pacote só, salva o som tocado, no ritmo do relógio do jogo
+
   --keys <f:tecla,...>    aperta a tecla no frame f (solta 3 frames depois); teclas: up, down,
                           left, right, select, clr, soft1, soft2, star, pound, 0-9
 ";
@@ -42,6 +44,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut config = LaunchConfig::default();
     let mut frames = 300;
     let mut screenshot: Option<String> = None;
+    let mut audio_path: Option<String> = None;
     let mut keys: Vec<(u32, u32)> = Vec::new();
     let mut positional = Vec::new();
     let mut it = args.iter();
@@ -67,6 +70,7 @@ fn run(args: &[String]) -> Result<(), String> {
                     .map_err(|e| e.to_string())?
             }
             "--screenshot" => screenshot = Some(value(arg)?),
+            "--audio" => audio_path = Some(value(arg)?),
             "--keys" => keys = parse_keys(&value(arg)?)?,
             "--frames" => {
                 frames = value(arg)?
@@ -94,12 +98,20 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut missing: BTreeMap<String, usize> = BTreeMap::new();
             let mut classes: BTreeMap<u32, usize> = BTreeMap::new();
             for pkg in &packages {
-                match brewx::run(pkg, &config, frames, &keys) {
+                let mut audio = Vec::new();
+                let capture = (single && audio_path.is_some()).then_some(&mut audio);
+                match brewx::run(pkg, &config, frames, &keys, capture) {
                     Ok((resolved, report, screen)) if single => {
                         print!("{}", brewx::describe_run(pkg, &resolved, &report));
                         if let Some(path) = &screenshot {
                             std::fs::write(path, screen.to_png()).map_err(|e| e.to_string())?;
                             println!("\ntela salva em {path}");
+                        }
+                        if let Some(path) = &audio_path {
+                            let wave = brewx::audio::wave_file(&audio, brewx::AUDIO_RATE);
+                            std::fs::write(path, wave).map_err(|e| e.to_string())?;
+                            let seconds = audio.len() as f64 / 2.0 / f64::from(brewx::AUDIO_RATE);
+                            println!("som salvo em {path} ({seconds:.1} s)");
                         }
                     }
                     Ok((_, report, _)) => {

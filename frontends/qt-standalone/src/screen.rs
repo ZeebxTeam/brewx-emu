@@ -70,6 +70,9 @@ pub struct GameScreenRust {
     machine: Option<Machine>,
     last_tick: Option<Instant>,
     shown_updates: u64,
+    /// Opened with the first game; `None` without a sound card.
+    sound: Option<crate::sound::SoundOut>,
+    sound_tried: bool,
 }
 
 impl cxx_qt::Initialize for qobject::GameScreen {
@@ -95,6 +98,13 @@ impl qobject::GameScreen {
                     pkg.name, resolved.version.value, resolved.resolution.value
                 );
                 let mut rust = self.as_mut().rust_mut();
+                if !rust.sound_tried {
+                    rust.sound_tried = true;
+                    rust.sound = crate::sound::SoundOut::open();
+                }
+                if let Some(sound) = rust.sound.as_mut() {
+                    sound.clear();
+                }
                 rust.machine = Some(machine);
                 rust.last_tick = None;
                 rust.shown_updates = u64::MAX;
@@ -121,10 +131,14 @@ impl qobject::GameScreen {
         let mut rust = self.as_mut().rust_mut();
         rust.last_tick = Some(now);
         let shown = rust.shown_updates;
+        let rust = &mut *rust;
         let Some(machine) = rust.machine.as_mut() else {
             return;
         };
         machine.advance(elapsed);
+        if let Some(sound) = rust.sound.as_mut() {
+            sound.feed(machine, elapsed);
+        }
         let updates = machine.updates();
         let halted = machine.halted().map(str::to_owned);
         let frame = (updates != shown).then(|| {

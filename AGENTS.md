@@ -26,11 +26,13 @@ src/
   cpu/                  CpuBackend, region-based GuestMemory, Dynarmic backend (from zeebx-emu)
   loader.rs             guest memory map, AEESTDLIB_VER detection
   video.rs              framebuffer, 2D primitives, BMP/PNG decoding, built-in 8x8 font
+  audio/                sound decoding (MIDI, WAVE from zeebx-emu) and the mixer; no host audio
   machine/              boot, dispatch, timers, keys; one file per area: helpers, shell,
                         resources (.bar), display (IDisplay/IGraphics/IImage), bitmap
                         (IBitmap/IDIB in guest memory), files (IFileMgr/IFile), stream,
                         legacy (vtables of the 1.x–3.x interfaces zeebx-core lacks), controls
-                        (IMenuCtl/IStatic/ITextCtl), database (IDBMgr/IDatabase/IDBRecord)
+                        (IMenuCtl/IStatic/ITextCtl), database (IDBMgr/IDatabase/IDBRecord),
+                        media (IMedia and ISoundPlayer playback and notifications)
   lib.rs                LaunchConfig::resolve, `run`, and the reports
 frontends/
   headless/             `brewx-headless`: command line, no window — the test target
@@ -90,6 +92,7 @@ cargo build -p brewx-headless                         # CLI
 ./target/debug/brewx-headless run roms/_extracted/tetris          # boot one game, full report
 ./target/debug/brewx-headless run roms/_extracted --frames 300    # sweep + backlog ranking
 ./target/debug/brewx-headless run roms/_extracted/Asteroids --keys 100:select --screenshot /tmp/a.png
+./target/debug/brewx-headless run roms/_extracted/StreetFighter2CE --audio /tmp/sf2.wav  # hear it
 BREWX_TRACE=IDisplay:: ./target/debug/brewx-headless run <game> --frames 5   # calls + args on stderr
 
 cargo build -p brewx-standalone-qt                    # interface (Qt 6 via qmake6/qmake/QMAKE)
@@ -107,7 +110,7 @@ No ports or dev server.
 2. ~~ARM CPU (dynarmic) + loader + boot + API trace and backlog sweep~~
 3. ~~First playable game: framebuffer, IDisplay/IGraphics/IImage/IBitmap/IDIB, `.bar`
    resources, files, memory streams, keys; Qt shows frames and takes the keyboard~~
-4. Backlog by reach (`run roms/_extracted`): sound (`ISoundPlayer`, `ISound`, `IMedia`),
+4. Backlog by reach (`run roms/_extracted`): sound formats (SMAF, CMX, QCP) and `ISound`,
    `ITAPI`, text input in `ITextCtl`, fonts (`IFont`, menus
    without text), clipping glitches, BCI images, `GetDeviceInfoEx` items
 5. Per-version differences found by the sweep (vtables, `AEEDeviceInfo`, class IDs)

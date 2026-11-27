@@ -5,6 +5,7 @@
 
 mod bridge;
 mod screen;
+mod sound;
 
 use std::process::ExitCode;
 

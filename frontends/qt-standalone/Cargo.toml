@@ -20,6 +20,8 @@ brewx = { path = "../.." }
 cxx = "1"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_gui", "qt_qml"] }
+# The sound card. Apache-2.0, as in zeebx-emu; the library itself never touches host audio.
+cpal = "0.15"
 
 [build-dependencies]
 cxx-qt-build = "0.10"

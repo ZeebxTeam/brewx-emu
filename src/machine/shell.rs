@@ -67,15 +67,17 @@ impl Machine {
             "SetTimer" => {
                 let (ms, func, user) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
                 // BREW keeps one timer per (callback, user) pair: setting it again moves it.
-                self.timers.retain(|t| !(t.func == func && t.user == user));
+                self.timers
+                    .retain(|t| t.sound.is_some() || !(t.func == func && t.user == user));
                 self.schedule(u64::from(ms), func, user);
                 SUCCESS
             }
             "CancelTimer" => {
                 let (func, user) = (self.arg(1)?, self.arg(2)?);
                 // A null callback cancels every timer of that user.
-                self.timers
-                    .retain(|t| !(t.user == user && (func == 0 || t.func == func)));
+                self.timers.retain(|t| {
+                    t.sound.is_some() || !(t.user == user && (func == 0 || t.func == func))
+                });
                 SUCCESS
             }
             // AEECLSID GetHandler(IShell *, AEECLSID clsBase, const char *pszMIME)
@@ -92,13 +94,8 @@ impl Machine {
                     }
                 }
             }
-            // int GetDeviceInfoEx(IShell *, AEEDeviceItem nItem, void *pBuff, int *pnSize).
-            // No item is answered yet; "this handset does not tell" is a documented answer,
-            // while success with an untouched buffer hands the game garbage.
-            "GetDeviceInfoEx" => {
-                self.missing(format!("item de aparelho {:#x}", self.arg(1)?));
-                EUNSUPPORTED
-            }
+            // int GetDeviceInfoEx(IShell *, AEEDeviceItem nItem, void *pBuff, int *pnSize)
+            "GetDeviceInfoEx" => self.device_info_ex()?,
             // boolean SendEvent(IShell *, uint16 flags, AEECLSID cls, AEEEvent evt, uint16 wp,
             //                   uint32 dwp): behind ISHELL_SendEvent (flags 0) and
             // ISHELL_PostEvent (EVTFLG_ASYNC), which delivers after the current event.
@@ -179,6 +176,30 @@ impl Machine {
             self.cpu.write_u32(out, object)?;
         }
         Ok(SUCCESS)
+    }
+
+    /// `ISHELL_GetDeviceInfoEx`. The one item answered is `0x18`, which games read as "the
+    /// handset is in silent mode" (NFS Undercover logs it as `ANT_IsPhoneInSilentMode`): it is
+    /// not. For the rest, "this handset does not tell" is a documented answer — but the buffer
+    /// is zeroed anyway, because Pac-Man ignores the result and reads it: the stack garbage
+    /// left there read as "silent", and the game never played a note.
+    fn device_info_ex(&mut self) -> Result<u32, Halt> {
+        const ITEM_SILENT_MODE: u32 = 0x18;
+        let (item, buffer, size_ptr) = (self.arg(1)?, self.arg(2)?, self.arg(3)?);
+        let size = if size_ptr == 0 {
+            0
+        } else {
+            self.cpu.read_u32(size_ptr)?.min(256)
+        };
+        if buffer != 0 && size > 0 {
+            self.cpu.write_mem(buffer, &vec![0; size as usize])?;
+        }
+        if item == ITEM_SILENT_MODE {
+            self.write_out(size_ptr, 4)?;
+            return Ok(SUCCESS);
+        }
+        self.missing(format!("item de aparelho {item:#x}"));
+        Ok(EUNSUPPORTED)
     }
 
     /// `ISHELL_GetDeviceInfo(IShell *po, AEEDeviceInfo *pi)`: where the chosen resolution reaches

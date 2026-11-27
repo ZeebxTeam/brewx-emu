@@ -146,6 +146,31 @@ the four `.zip` titles (Pac-Man, Orcs & Elves 1 and 2, NFS Undercover) all run. 
   (`AEECLSID_MULTIMEDIA + n`): Orcs & Elves creates one for its music and calls through it
   unchecked.
 
+## Sound
+
+`src/audio/` decodes and mixes; the library never opens a host device. `Machine::render_audio`
+hands interleaved stereo samples to whoever asks: `brewx-headless --audio out.wav` renders in
+step with the virtual clock, `brewx-qt` feeds the sound card through `cpal`.
+
+- **Formats in `roms/`**, by games: standard MIDI in about 35, QCELP voice (`RIFF`/`QLCM`) in
+  12, Yamaha SMAF (`MMMD`) in 11, Qualcomm CMX (`cmid`) in 6 including both Orcs & Elves, WAVE
+  in 2. MIDI and WAVE are decoded, with zeebx-emu's synthesizer and parser (ported without its
+  threaded path); the rest plays in silence for two seconds and is listed as missing.
+- **`ISoundPlayer` and `IMedia` share one model** (`machine/media.rs`). `ISoundPlayer`'s input
+  type is one byte (`SDT_FILE` 1, `SDT_BUFFER` 2), `Set` gives a buffer without a size — the
+  container says it — and the callback gets `(pUser, 1, status, 0)` with 1 at start and 14 at
+  the end (Tetris loops its music on 14). `IMedia` gets an `AEEMediaCmdNotify` written at
+  delivery time.
+- **The end of a sound follows the virtual clock**, not the mixer, so a game that waits for it
+  gets it muted or headless. A game that only loops its music, with no timer of its own, is
+  waiting for a key: `brewx-headless` stops there instead of replaying the song forever.
+- **`GetDeviceInfoEx` item `0x18` is "silent mode"** (NFS logs it as `ANT_IsPhoneInSilentMode`),
+  answered with 0. Unknown items still get `EUNSUPPORTED`, but with the buffer zeroed: Pac-Man
+  ignores the result and read stack garbage as "silent".
+
+With this, Street Fighter II, Detonate, Dragon Island, Jewel Quest, Quebra-Cabeça, Samurai and
+Spider-Man play their MIDI music.
+
 ## Known gaps
 
 - Slot order comes from SDK 4.0.2 (`zeebx-core`) and, for the interfaces it lacks, from
@@ -158,6 +183,8 @@ the four `.zip` titles (Pac-Man, Orcs & Elves 1 and 2, NFS Undercover) all run. 
 - `IDBMgr` keeps its records in a format of ours (`<name>.brewxdb` in the data folder); a
   database shipped inside a package in a handset's format is not read.
 - Extension modules (`dll_*`, imicro3d) are not loaded yet.
-- No sound: `ISoundPlayer` and `IMedia` exist but are silent, and send no status callbacks. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
+- Sound: no SMAF, CMX or QCP decoder yet, and `ISound` (tones, vibration) is not implemented.
+- Unlimited War dies a frame after a key on its title screen, calling an `ISoundPlayer` through a
+  null pointer of its own; it happened before the sound work too. Text uses a built-in 8x8 font; handset fonts (`IFont`) are not emulated, and some
   menus (Street Fighter II) come out without text. BCI images are not decoded.
 - `zeebx-core` 0.1.1 `Heap::alloc` overflows on huge sizes; `malloc` guards it here.

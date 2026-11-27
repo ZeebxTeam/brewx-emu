@@ -5,6 +5,7 @@
 //! [`zeebx_core`] crate, the same one zeebx-emu uses.
 
 pub mod archive;
+pub mod audio;
 pub mod cpu;
 pub mod detect;
 pub mod display;
@@ -161,14 +162,38 @@ pub fn start(pkg: &Package, config: &LaunchConfig) -> Result<(Resolved, machine:
 ///
 /// `keys` is a script of `(frame, AVK code)`: the key is pressed when that frame is reached and
 /// released three frames later.
+/// Sound notifications `run` delivers in a row, with no game timer pending, before it decides
+/// the game is waiting for input.
+const IDLE_SOUND_LAPS: u32 = 16;
+
+/// The rate `run` renders sound at.
+pub const AUDIO_RATE: u32 = 22_050;
+
 pub fn run(
     pkg: &Package,
     config: &LaunchConfig,
     frames: u32,
     keys: &[(u32, u32)],
+    mut audio: Option<&mut Vec<i16>>,
 ) -> Result<(Resolved, machine::Report, video::Framebuffer), String> {
     const HOLD_FRAMES: u32 = 3;
     let (resolved, mut machine) = start(pkg, config)?;
+    // Sound is rendered in step with the virtual clock, so the file is what a player would
+    // have heard at the game's own pace, however fast the run went.
+    let mut rendered_ms = machine.now_ms();
+    let mut render = |machine: &mut machine::Machine, rendered_ms: &mut u64| {
+        if let Some(out) = audio.as_deref_mut() {
+            let now = machine.now_ms();
+            let frames = (now.saturating_sub(*rendered_ms) * u64::from(AUDIO_RATE) / 1000) as usize;
+            if frames > 0 {
+                let start = out.len();
+                out.resize(start + frames * 2, 0);
+                machine.render_audio(&mut out[start..], AUDIO_RATE);
+                *rendered_ms += frames as u64 * 1000 / u64::from(AUDIO_RATE);
+            }
+        }
+    };
+    let mut idle_laps = 0;
     while machine.halted().is_none() && machine.frames() < frames {
         let frame = machine.frames();
         for &(at, code) in keys {
@@ -179,9 +204,21 @@ pub fn run(
                 machine.key(code, false);
             }
         }
+        // Sound notifications alone are not progress: with no timer of its own the game is
+        // waiting for a key, and only its music would go on, lap after lap.
+        if !machine.has_game_timers() && idle_laps > IDLE_SOUND_LAPS {
+            break;
+        }
+        let before = machine.frames();
         if !machine.fire_next_timer() {
             break;
         }
+        idle_laps = if machine.frames() == before {
+            idle_laps + 1
+        } else {
+            0
+        };
+        render(&mut machine, &mut rendered_ms);
     }
     Ok((resolved, machine.report(), machine.screen().clone()))
 }

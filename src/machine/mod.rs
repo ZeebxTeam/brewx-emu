@@ -213,6 +213,8 @@ struct Timer {
     extra_len: usize,
     /// Insertion order, so equal deadlines fire first-in, first-out.
     seq: u64,
+    /// A sound notification instead of a guest callback (see `media.rs`).
+    sound: Option<media::SoundEvent>,
 }
 
 /// `IDisplay` color items (`AEEClrItem`) the drawing calls fall back to.
@@ -281,8 +283,11 @@ pub struct Machine {
     /// `IMemAStream`s: guest buffer, size and read position.
     streams: HashMap<u32, stream::MemStream>,
     unzips: HashMap<u32, stream::UnzipStream>,
-    /// `IMedia` objects and their `MM_STATE_*`.
-    media: HashMap<u32, u32>,
+    /// `IMedia` and `ISoundPlayer` objects.
+    players: HashMap<u32, media::Player>,
+    /// Decoded sounds by a hash of their bytes; `None` for a format we cannot decode.
+    sounds: HashMap<u64, Option<Rc<crate::audio::Sound>>>,
+    mixer: crate::audio::Mixer,
     /// Native bitmaps from `CONVERTBMP` (`SetupNativeImage`), the source of `IDISPLAY_BitBlt`.
     bitmaps: HashMap<u32, Rc<Image>>,
     resources: HashMap<PathBuf, Option<ResFile>>,
@@ -373,7 +378,9 @@ impl Machine {
             bitmaps: HashMap::new(),
             streams: HashMap::new(),
             unzips: HashMap::new(),
-            media: HashMap::new(),
+            players: HashMap::new(),
+            sounds: HashMap::new(),
+            mixer: crate::audio::Mixer::default(),
             device_bitmap: 0,
             screen_dib: 0,
             display_target: 0,
@@ -486,6 +493,13 @@ impl Machine {
         &self.screen
     }
 
+    /// Whether a callback of the game's own is pending, as opposed to only sound notifications.
+    /// A game waiting for a key with its music looping has none: `brewx-headless` stops there
+    /// instead of replaying the song forever.
+    pub fn has_game_timers(&self) -> bool {
+        self.timers.iter().any(|t| t.sound.is_none())
+    }
+
     /// Timer callbacks fired so far.
     pub fn frames(&self) -> u32 {
         self.report.frames
@@ -540,6 +554,11 @@ impl Machine {
             }
             return false;
         };
+        if let Some(event) = timer.sound {
+            // Not a frame: the game's own timers are what `--frames` counts.
+            let result = self.deliver_sound(event).map(|()| 0);
+            return self.settle(result);
+        }
         let mut args = vec![timer.user];
         args.extend_from_slice(&timer.extra[..timer.extra_len]);
         let result = self.call(timer.func, &args);
@@ -582,7 +601,8 @@ impl Machine {
         self.cpu.read_u32(vtable + slot * 4)
     }
 
-    pub(crate) fn now_ms(&self) -> u64 {
+    /// The virtual clock, in milliseconds since boot.
+    pub fn now_ms(&self) -> u64 {
         self.cpu.instructions() / INSTRUCTIONS_PER_MS + self.clock_offset_ms
     }
 
@@ -615,6 +635,20 @@ impl Machine {
             extra: args,
             extra_len,
             seq: self.timer_seq,
+            sound: None,
+        });
+    }
+
+    fn schedule_sound(&mut self, delay_ms: u64, event: media::SoundEvent) {
+        self.timer_seq += 1;
+        self.timers.push(Timer {
+            deadline_ms: self.now_ms() + delay_ms,
+            func: 0,
+            user: 0,
+            extra: [0; 3],
+            extra_len: 0,
+            seq: self.timer_seq,
+            sound: Some(event),
         });
     }
 
@@ -699,7 +733,12 @@ impl Machine {
             let args: Vec<String> = (0..9)
                 .map(|i| self.arg(i).map_or("?".into(), |v| format!("{v:#x}")))
                 .collect();
-            eprintln!("[{}] {name}({})", self.report.frames, args.join(", "));
+            eprintln!(
+                "[{}] {name}({}) lr={:#x}",
+                self.report.frames,
+                args.join(", "),
+                self.cpu.read_reg(Reg::Lr)
+            );
         }
 
         let (iface, slot) = match target {
@@ -786,6 +825,7 @@ impl Machine {
             Legacy::DbMgr | Legacy::Database | Legacy::DbRecord => {
                 self.database_method(iface, method)
             }
+            Legacy::SoundPlayer => self.sound_player_method(method),
 
             _ => Ok(None),
         }
