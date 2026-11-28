@@ -1,0 +1,21 @@
+[package]
+name = "brewx-update"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+authors = ["ZeebxTeam"]
+repository = "https://github.com/ZeebxTeam/brewx-emu"
+description = "Nightly update check and in-place install for the brewx frontends"
+publish = false
+
+[dependencies]
+brewx = { path = "../.." }
+# HTTPS to the release assets. Dual MIT/Apache-2.0, so the MIT side keeps the headless binary
+# GPLv2-compatible, as the library does.
+ureq = "3"
+# The manifest is three fields deep: a tiny JSON parser is not worth writing. MIT/Apache-2.0.
+serde_json = "1"
+# The release asset is a zip of the install folder, for both platforms. MIT.
+zip = { version = "2", default-features = false, features = ["deflate-flate2", "flate2"] }
+# Checks the downloaded asset against the hash in the manifest. MIT/Apache-2.0.
+sha2 = "0.10"

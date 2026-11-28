@@ -8,7 +8,7 @@ fn main() {
             .qml_files(["qml/Main.qml"])
             .depend("QtQuick"),
     )
-    .files(["src/bridge.rs", "src/screen.rs"])
+    .files(["src/bridge.rs", "src/screen.rs", "src/update.rs"])
     .include_dir("cpp")
     // The header goes in for moc: `FrameItem` has `Q_OBJECT`.
     .cpp_files(["cpp/frame.h", "cpp/frame.cpp"])

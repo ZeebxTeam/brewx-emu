@@ -16,7 +16,8 @@ comandos:
   info <caminho>          pacotes encontrados (.mod, .mif ou pasta) e a configuração detectada
   run <caminho>           inicia o jogo e relata até onde foi; com vários pacotes, uma linha
                           por pacote
-  --version               versão do brewx
+  update                  confere a nightly mais recente e a instala (--check só confere)
+  --version               versão do brewx e o build
 
 opções:
   --brew-version <v>      auto (padrão), 1.0, 1.1, 2.0, 2.1, 3.0 ou 3.1
@@ -27,6 +28,7 @@ opções:
 
   --keys <f:tecla,...>    aperta a tecla no frame f (solta 3 frames depois); teclas: up, down,
                           left, right, select, clr, soft1, soft2, star, pound, 0-9
+  --check                 com o comando update: só mostra o que há de novo
 ";
 
 fn main() -> ExitCode {
@@ -46,13 +48,14 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut screenshot: Option<String> = None;
     let mut audio_path: Option<String> = None;
     let mut keys: Vec<(u32, u32)> = Vec::new();
+    let mut check_only = false;
     let mut positional = Vec::new();
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} pede um valor"));
         match arg.as_str() {
             "--version" => {
-                println!("brewx-headless {}", env!("CARGO_PKG_VERSION"));
+                println!("brewx-headless {}", brewx::version());
                 return Ok(());
             }
             "-h" | "--help" => {
@@ -72,6 +75,7 @@ fn run(args: &[String]) -> Result<(), String> {
             "--screenshot" => screenshot = Some(value(arg)?),
             "--audio" => audio_path = Some(value(arg)?),
             "--keys" => keys = parse_keys(&value(arg)?)?,
+            "--check" => check_only = true,
             "--frames" => {
                 frames = value(arg)?
                     .parse()
@@ -137,6 +141,29 @@ fn run(args: &[String]) -> Result<(), String> {
                         .map(|(c, n)| (format!("{c:#010x}"), n))
                         .collect(),
                 );
+            }
+            Ok(())
+        }
+        ["update"] => {
+            let current = brewx_update::current_build();
+            println!("build atual:    {current}");
+            match brewx_update::check()? {
+                brewx_update::Check::NotNightly { remote } => {
+                    println!("última nightly: {remote}");
+                    println!("este binário veio de uma árvore de trabalho; não será substituído");
+                }
+                brewx_update::Check::UpToDate { build } => {
+                    println!("última nightly: {build}");
+                    println!("já está na mais recente");
+                }
+                brewx_update::Check::Available(release) => {
+                    println!("nightly nova:   {} ({})", release.build, release.commit);
+                    if check_only {
+                        return Ok(());
+                    }
+                    brewx_update::install(&release, false, &mut |line| println!("{line}"))?;
+                    println!("a troca dos arquivos acontece quando este processo sair");
+                }
             }
             Ok(())
         }

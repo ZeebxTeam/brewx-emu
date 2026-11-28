@@ -27,6 +27,15 @@ pub use display::{Resolution, ResolutionSelect};
 pub use package::Package;
 pub use version::{BrewVersion, VersionSelect};
 
+/// The build this binary came from: `YYYY-MM-DD.<sha>` when the nightly pipeline stamped it,
+/// `dev.<sha>` from a working tree. The updater compares only the dated form.
+pub const BUILD: &str = env!("BREWX_BUILD");
+
+/// `0.1.0 (2026-11-27.abc1234)` — what `--version` prints and the update banner shows.
+pub fn version() -> String {
+    format!("{} ({BUILD})", env!("CARGO_PKG_VERSION"))
+}
+
 /// What the user chose before opening a game. `Auto` in a field delegates it to detection.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LaunchConfig {

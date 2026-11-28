@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 brewx = { path = "../.." }
+brewx-update = { path = "../update" }
 # The Qt 6 bridge, same version as zeebx-emu.
 cxx = "1"
 cxx-qt = "0.10"

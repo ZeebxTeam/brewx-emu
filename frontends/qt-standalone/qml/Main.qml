@@ -19,6 +19,28 @@ ApplicationWindow {
     property int screenshotDelay: 300
 
     Inspector { id: inspector }
+    Updater { id: updater }
+
+    // Filled by the polling timer below: `{ build, remote, status, available, busy, error, quit }`.
+    property var updateState: ({ build: "", remote: "", status: "", available: false,
+                                 busy: false, error: false, quit: false })
+    // "Agora não" hides the banner until the next launch: the nightly stays available in the
+    // background, and the button in the footer can still install it.
+    property bool updateDismissed: false
+
+    // The worker thread reports through `poll`; a signal would need a queued connection to reach
+    // this thread, and 400 ms is invisible next to a download.
+    Timer {
+        interval: 400
+        repeat: true
+        running: true
+        onTriggered: {
+            const state = JSON.parse(updater.poll())
+            window.updateState = state
+            if (state.quit)
+                Qt.quit()
+        }
+    }
 
     // The ROM folder survives between sessions (~/.config/brewx/brewx.conf on Linux).
     Settings {
@@ -80,6 +102,8 @@ ApplicationWindow {
             inspect()
         if (screenshotPath.length > 0)
             shotTimer.start()
+        if (updater.automatic())
+            updater.check()
     }
 
     Timer {
@@ -117,6 +141,38 @@ ApplicationWindow {
         ColumnLayout {
             anchors.fill: parent
             spacing: 8
+
+            Rectangle {
+                Layout.fillWidth: true
+                visible: !window.updateDismissed
+                         && (window.updateState.busy || window.updateState.available
+                             || window.updateState.error)
+                implicitHeight: visible ? 44 : 0
+                radius: 4
+                color: "#26324a"
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 10
+                    spacing: 8
+                    Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: window.updateState.status
+                    }
+                    Button {
+                        text: "Atualizar"
+                        visible: window.updateState.available && !window.updateState.busy
+                        onClicked: updater.install()
+                    }
+                    Button {
+                        text: "Agora não"
+                        visible: window.updateState.available && !window.updateState.busy
+                        onClicked: window.updateDismissed = true
+                    }
+                }
+            }
 
             RowLayout {
                 Layout.fillWidth: true
@@ -255,12 +311,30 @@ ApplicationWindow {
                 }
             }
 
-            Label {
+            RowLayout {
                 Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: screen.status.length > 0
-                      ? screen.status + "   ·   setas, Enter = OK, Backspace = voltar, F1/F2 = soft keys, 0-9 * #"
-                      : "Nenhum jogo aberto"
+                spacing: 8
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: screen.status.length > 0
+                          ? screen.status + "   ·   setas, Enter = OK, Backspace = voltar, F1/F2 = soft keys, 0-9 * #"
+                          : "Nenhum jogo aberto"
+                }
+                Label {
+                    opacity: 0.6
+                    font.pointSize: 8
+                    text: "build " + window.updateState.build
+                }
+                Button {
+                    text: "Verificar atualizações"
+                    visible: updater.automatic()
+                    font.pointSize: 8
+                    onClicked: {
+                        window.updateDismissed = false
+                        updater.check()
+                    }
+                }
             }
         }
     }

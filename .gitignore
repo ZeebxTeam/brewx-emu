@@ -16,3 +16,5 @@ roms/
 # Reports and dumps the emulator writes
 *.log
 *.bmp
+# Staging folder of the in-app updater, next to the binary
+.update/

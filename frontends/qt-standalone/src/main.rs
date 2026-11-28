@@ -6,6 +6,7 @@
 mod bridge;
 mod screen;
 mod sound;
+mod update;
 
 use std::process::ExitCode;
 
@@ -22,7 +23,7 @@ fn main() -> ExitCode {
     // Exits before creating the `QGuiApplication`: proves, without a screen, that the binary
     // finds the Qt libraries.
     if args.first().map(String::as_str) == Some("--version") {
-        println!("brewx-qt {}", env!("CARGO_PKG_VERSION"));
+        println!("brewx-qt {}", brewx::version());
         return ExitCode::SUCCESS;
     }
 

@@ -3,6 +3,7 @@ members = [
     ".",
     "frontends/headless",
     "frontends/qt-standalone",
+    "frontends/update",
 ]
 resolver = "3"
 
