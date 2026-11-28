@@ -129,6 +129,8 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # No checkout in this job: without it, `gh` has no repository to infer.
+          GH_REPO: ${{ github.repository }}
           BUILD: ${{ needs.meta.outputs.build }}
         run: |
           notes="Build automática da main: $BUILD. Sem suporte; use os jogos e o firmware que você já tem. O emulador avisa e se atualiza sozinho."
