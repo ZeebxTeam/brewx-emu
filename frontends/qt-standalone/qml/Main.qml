@@ -1,6 +1,7 @@
 import QtCore
 import QtQuick
-import QtQuick.Controls
+// Fusion, not the platform style: the native Windows and macOS styles ignore the palette.
+import QtQuick.Controls.Fusion
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import brewx
@@ -11,6 +12,32 @@ ApplicationWindow {
     height: 680
     visible: true
     title: "brewx"
+
+    // The brand colours, shared with the site (`site/style.css`) and the logo (`assets/`).
+    readonly property color orange: "#ff8a1f"
+    readonly property color orangeLight: "#ffa53a"
+    readonly property color ink: "#0d0b09"
+
+    palette {
+        window: "#14110e"
+        windowText: "#f3ede6"
+        base: "#0a0806"
+        alternateBase: "#17130f"
+        text: "#f3ede6"
+        button: "#241d17"
+        buttonText: "#f3ede6"
+        light: "#3d3127"
+        midlight: "#30271f"
+        mid: "#2a221b"
+        dark: "#080605"
+        shadow: "#000000"
+        highlight: window.orange
+        highlightedText: "#140a02"
+        placeholderText: "#8a7d70"
+        link: window.orangeLight
+        toolTipBase: "#241d17"
+        toolTipText: "#f3ede6"
+    }
 
     // Path given on the command line (`brewx-qt <path>`): opened right away.
     property string initialPath: ""
@@ -149,7 +176,8 @@ ApplicationWindow {
                              || window.updateState.error)
                 implicitHeight: visible ? 44 : 0
                 radius: 4
-                color: "#26324a"
+                color: "#3b1e06"
+                border.color: window.orange
 
                 RowLayout {
                     anchors.fill: parent
@@ -163,6 +191,7 @@ ApplicationWindow {
                     }
                     Button {
                         text: "Atualizar"
+                        highlighted: true
                         visible: window.updateState.available && !window.updateState.busy
                         onClicked: updater.install()
                     }
@@ -176,6 +205,20 @@ ApplicationWindow {
 
             RowLayout {
                 Layout.fillWidth: true
+                spacing: 8
+                Image {
+                    source: "../icons/brewx-64.png"
+                    Layout.preferredWidth: 28
+                    Layout.preferredHeight: 28
+                    mipmap: true
+                }
+                Label {
+                    Layout.rightMargin: 8
+                    textFormat: Text.StyledText
+                    text: "brew<font color='" + window.orange + "'>x</font>"
+                    font.bold: true
+                    font.pointSize: 14
+                }
                 TextField {
                     id: pathField
                     Layout.fillWidth: true
@@ -196,6 +239,7 @@ ApplicationWindow {
                 }
                 Button {
                     text: "Abrir"
+                    highlighted: true
                     onClicked: window.openGame()
                 }
             }
@@ -281,6 +325,17 @@ ApplicationWindow {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     color: "black"
+
+                    // Under the game: only seen while nothing is open.
+                    Image {
+                        anchors.centerIn: parent
+                        visible: !screen.running
+                        source: "../icons/brewx-256.png"
+                        width: 160
+                        height: 160
+                        mipmap: true
+                        opacity: 0.35
+                    }
 
                     GameScreen {
                         id: screen

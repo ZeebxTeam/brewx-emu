@@ -1,12 +1,12 @@
 :root {
-  --bg: #0e1014;
-  --panel: #171b22;
-  --panel-2: #1d222b;
-  --line: #2a313d;
-  --text: #e7eaf0;
-  --muted: #9aa4b4;
-  --accent: #5b8def;
-  --accent-2: #7aa2ff;
+  --bg: #0d0b09;
+  --panel: #17130f;
+  --panel-2: #201a15;
+  --line: #33291f;
+  --text: #f3ede6;
+  --muted: #a99c8e;
+  --accent: #ff8a1f;
+  --accent-2: #ffa53a;
 }
 
 * { box-sizing: border-box; }
@@ -20,7 +20,7 @@ html, body {
 
 body {
   background:
-    radial-gradient(900px 400px at 50% -100px, #1a2b4d 0%, transparent 70%),
+    radial-gradient(900px 400px at 50% -100px, #3b1e06 0%, transparent 70%),
     var(--bg);
 }
 
@@ -46,13 +46,25 @@ a:hover { text-decoration: underline; }
   font-size: 1.15rem;
 }
 
+.brand .x { color: var(--accent); }
+
 .nav nav { display: flex; gap: 20px; flex-wrap: wrap; }
 .nav nav a { color: var(--muted); }
 .nav nav a:hover { color: var(--text); text-decoration: none; }
 
 main { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
 
-.hero { padding: 56px 0 32px; }
+.hero { position: relative; padding: 56px 0 32px; }
+
+/* Beside the headline on wide screens; on phones it would push the download buttons down. */
+.hero-logo {
+  position: absolute;
+  top: 48px;
+  right: 0;
+  filter: drop-shadow(0 12px 40px rgba(255, 138, 31, 0.25));
+}
+
+.hero h1 strong, .hero .lead strong { color: var(--accent-2); }
 
 .hero h1 {
   margin: 0 0 16px;
@@ -61,7 +73,7 @@ main { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
   letter-spacing: -0.02em;
 }
 
-.lead { max-width: 720px; font-size: 1.12rem; color: #c9d0dc; }
+.lead { max-width: 720px; font-size: 1.12rem; color: #ddd3c8; }
 
 .actions { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 14px; }
 
@@ -77,8 +89,8 @@ main { max-width: 1040px; margin: 0 auto; padding: 0 24px 64px; }
   font-weight: 600;
 }
 
-.button:hover { text-decoration: none; border-color: #3a4353; }
-.button.primary { background: var(--accent); border-color: var(--accent); color: #08101f; }
+.button:hover { text-decoration: none; border-color: #4d3d2f; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #140a02; }
 .button.primary:hover { background: var(--accent-2); }
 .button.ghost { background: transparent; }
 .button.small { padding: 8px 14px; font-size: 0.9rem; }
@@ -91,7 +103,7 @@ h2 { font-size: 1.5rem; margin: 48px 0 16px; letter-spacing: -0.01em; }
 h3 { font-size: 1.05rem; margin: 0 0 8px; }
 
 .card {
-  background: linear-gradient(180deg, var(--panel), #141820);
+  background: linear-gradient(180deg, var(--panel), #120f0c);
   border: 1px solid var(--line);
   border-radius: 14px;
   padding: 20px;
@@ -115,22 +127,22 @@ h3 { font-size: 1.05rem; margin: 0 0 8px; }
 
 .grid.two { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
 
-.grid .card p { margin: 0; color: #c2cad8; }
+.grid .card p { margin: 0; color: #d2c7bb; }
 
-ol { margin: 8px 0 12px; padding-left: 22px; color: #c2cad8; }
+ol { margin: 8px 0 12px; padding-left: 22px; color: #d2c7bb; }
 li { margin: 4px 0; }
 
 code {
   font-family: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
   font-size: 0.92em;
-  background: #0b0e13;
+  background: #0a0806;
   border: 1px solid var(--line);
   border-radius: 6px;
   padding: 1px 5px;
 }
 
 pre {
-  background: #0b0e13;
+  background: #0a0806;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 16px;
@@ -148,6 +160,10 @@ footer {
 }
 
 footer p { margin: 6px 0; }
+
+@media (max-width: 900px) {
+  .hero-logo { display: none; }
+}
 
 @media (max-width: 720px) {
   #release-card { flex-direction: column; align-items: flex-start; }

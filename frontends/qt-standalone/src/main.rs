@@ -4,6 +4,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod bridge;
+mod icon;
 mod screen;
 mod sound;
 mod update;
@@ -37,6 +38,7 @@ fn main() -> ExitCode {
     // `Settings` in QML keys the file by organization and application.
     app.as_mut().set_organization_name(&QString::from("brewx"));
     QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
+    icon::ffi::set_window_icon();
 
     // `--screenshot <png>`: the window saves itself and closes. Checks the interface without
     // looking at the screen, even with `QT_QPA_PLATFORM=offscreen`.

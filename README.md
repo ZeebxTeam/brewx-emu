@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon.svg" alt="brewx" width="128"></p>
+
 # brewx
 
 ![Status: Still In Early Development](https://img.shields.io/badge/status-still%20in%20early%20development-orange)

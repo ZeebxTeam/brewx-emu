@@ -14,6 +14,8 @@ rm -rf "$out"
 mkdir -p "$out/lib" "$out/plugins" "$out/qml"
 
 cp target/release/brewx-qt target/release/brewx-headless "$out/"
+# For a .desktop entry the user writes; the window icon itself is compiled into brewx-qt.
+cp assets/icon-512.png "$out/brewx.png"
 
 # The Qt shared libraries the binaries link against. Everything else they need is a normal
 # desktop dependency (OpenGL, fontconfig, xcb), which the target system already has.

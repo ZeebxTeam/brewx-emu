@@ -39,6 +39,9 @@ frontends/
   headless/             `brewx-headless`: command line, no window — the test target
   qt-standalone/        `brewx-qt`: Qt Quick interface (cxx-qt 0.10, Qt 6)
   update/               nightly check/download/install, shared by both frontends (no Qt here)
+assets/                 the logo: icon.svg (tile) and logo.svg are the sources; the .ico,
+                        icon-512.png and frontends/qt-standalone/icons/*.png are rendered
+                        from icon.svg (site/icon.svg is a copy)
 site/                   GitHub Pages download page; reads the `nightly` release manifest
 packaging/              Linux nightly bundler (flat folder: binaries, Qt libs, plugins, QML)
 .github/workflows/      `nightly.yml` (build + release) and `pages.yml` (deploy `site/`)
