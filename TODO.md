@@ -4,7 +4,32 @@ Live list of what is left, kept short enough to read in one screen. Check items 
 commit that closes them; details that outlive an item belong in `docs/runtime.md`.
 
 State as of `833e8bd` (CMX and QCP decoding): MIDI, WAVE, CMX and QCELP play; SMAF is still
-silent and `ISound` is not implemented.
+silent and `ISound` is not implemented. Nightly distribution exists (`nightly.yml`, the Pages
+site and the in-app updater); its first published run still has to be watched.
+
+## Distribution (nightly + Pages)
+
+- [ ] **Enable Pages** in the repository settings (Source: GitHub Actions) and run `pages.yml`
+      once; the site lives under `/brewx-emu/`, so relative paths are already used.
+- [ ] **Trigger `nightly.yml` with `workflow_dispatch`** and fix what the first run exposes:
+      `windeployqt --qmldir` on Windows, the Qt 6.4 packages on Ubuntu 24.04, the apt names.
+- [ ] **Test the Windows zip on a machine without Qt/MSVC.** It must open `brewx-qt.exe` and
+      show the game list; check that the QML module, the platform plugin and the image plugins
+      came along.
+- [ ] **Test the Linux zip on a clean distro** (Ubuntu 24.04 and a non-Debian one). The bundle
+      carries Qt 6.4 libs, plugins and QML; the rest is expected from the desktop. Confirm
+      `./brewx-qt` starts without `LD_LIBRARY_PATH`.
+- [ ] **Exercise one real update end to end**: with an older nightly installed, let the banner
+      appear, click "Atualizar", confirm the helper swaps the folder and the new build shows the
+      new stamp. The local recipe (fake manifest + `BREWX_UPDATE_URL`) is in `AGENTS.md`.
+- [ ] **Fail safe in the updater**: if the helper cannot copy (read-only folder, antivirus),
+      write the reason to `.update.log` and leave the old install untouched — check that path.
+- [ ] **Windows SmartScreen** warns on every nightly because the binaries are unsigned. Decide
+      between signing later or documenting it on the site (it already is).
+- [ ] **macOS**: not built. Needs a `.app`, `codesign` and notarization; decide whether it is
+      worth an Apple account for testers.
+- [ ] **Site polish**: one real screenshot once a title looks presentable, and an English
+      section if testers outside Brazil show up.
 
 ## Close the sound work
 

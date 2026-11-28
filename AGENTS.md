@@ -15,6 +15,7 @@ or by detection (`src/detect.rs`, heuristics in [`docs/detection.md`](docs/detec
 
 ```
 Cargo.toml              the `brewx` library — the whole emulator, with no interface
+build.rs                stamps the build (nightly date + commit, or `dev.<sha>`) into the binaries
 src/
   version.rs            BrewVersion (1.0…3.1) and VersionSelect (auto/manual)
   display.rs            Resolution, presets, name hints and ResolutionSelect (auto/manual)
@@ -37,6 +38,10 @@ src/
 frontends/
   headless/             `brewx-headless`: command line, no window — the test target
   qt-standalone/        `brewx-qt`: Qt Quick interface (cxx-qt 0.10, Qt 6)
+  update/               nightly check/download/install, shared by both frontends (no Qt here)
+site/                   GitHub Pages download page; reads the `nightly` release manifest
+packaging/              Linux nightly bundler (flat folder: binaries, Qt libs, plugins, QML)
+.github/workflows/      `nightly.yml` (build + release) and `pages.yml` (deploy `site/`)
 roms/                   test games — in .gitignore, never commit
 ```
 
@@ -95,6 +100,13 @@ cargo build -p brewx-headless                         # CLI
 ./target/debug/brewx-headless run roms/_extracted/Asteroids --keys 100:select --screenshot /tmp/a.png
 ./target/debug/brewx-headless run roms/_extracted/StreetFighter2CE --audio /tmp/sf2.wav  # hear it
 BREWX_TRACE=IDisplay:: ./target/debug/brewx-headless run <game> --frames 5   # calls + args on stderr
+./target/debug/brewx-headless update --check                               # latest nightly
+
+cargo test -p brewx -p brewx-update                    # library + updater
+BREWX_BUILD=2026-11-20.aaaaaaa cargo build -p brewx-headless   # pretend to be a nightly
+BREWX_UPDATE_URL=http://127.0.0.1:8777/nightly.json ./target/debug/brewx-headless update
+# point the updater at a local manifest (a python -m http.server serves it) to test the whole
+# download, sha256 check, staging and swap without publishing a release
 
 cargo build -p brewx-standalone-qt                    # interface (Qt 6 via qmake6/qmake/QMAKE)
 ./target/debug/brewx-qt [path]

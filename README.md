@@ -7,8 +7,9 @@ the sibling of [zeebx-emu](https://github.com/ZeebxTeam/zeebx-emu) — which emu
 (BREW 4.0.2) — and is built on the same platform core, the
 [`zeebx-core`](https://crates.io/crates/zeebx-core) crate.
 
-**Status:** early. Games boot on an ARM JIT (Dynarmic) and draw: Asteroids is playable, and
-about a quarter of the test corpus reaches its menus. No sound yet.
+**Status:** early. Games boot on an ARM JIT (Dynarmic), draw and play sound: Asteroids is
+playable, and about a quarter of the test corpus reaches its menus. MIDI, WAVE, CMX and QCELP
+sound is decoded; SMAF still plays in silence.
 
 ## Features
 
@@ -32,6 +33,19 @@ cargo build --release -p brewx-standalone-qt
 
 A game can be a `.mod`, a `.mif` or a folder (a whole handset dump included). Archives are not
 opened directly: extract them first.
+
+## Nightly builds
+
+Every night at 02:00 BRT a GitHub Actions run builds Windows x64 and Linux x64, publishes them
+as the rolling [`nightly`](https://github.com/ZeebxTeam/brewx-emu/releases/tag/nightly)
+prerelease and refreshes the download page at
+<https://zeebxteam.github.io/brewx-emu/>. Both binaries are stamped with the build
+(`--version` prints it), and `brewx-qt` checks for a newer nightly at startup, downloads it,
+verifies the SHA-256 from the manifest and swaps the folder with a helper after the emulator
+closes. `brewx-headless update [--check]` does the same from the command line.
+
+The pipeline lives in `.github/workflows/nightly.yml`; the site in `site/` is deployed by
+`.github/workflows/pages.yml` and reads the release manifest at load time.
 
 ## License
 
