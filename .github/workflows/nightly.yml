@@ -1,0 +1,138 @@
+name: nightly
+
+# One build per night, plus a button for when a tester needs the current main now. Pushes do not
+# publish: the release channel is `nightly`, and the site and the in-app updater both read it.
+on:
+  schedule:
+    - cron: "0 5 * * *" # 02:00 BRT
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.stamp.outputs.build }}
+    steps:
+      - id: stamp
+        # The updater compares the leading date; the short sha tells two builds of a day apart.
+        run: echo "build=$(date -u +%Y-%m-%d).${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -p brewx -p brewx-update
+
+  windows:
+    needs: [meta, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.3"
+          arch: win64_msvc2022_64
+          cache: true
+      - name: Build
+        env:
+          BREWX_BUILD: ${{ needs.meta.outputs.build }}
+        run: cargo build --release -p brewx-headless -p brewx-standalone-qt
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/brewx-qt.exe, target/release/brewx-headless.exe dist/
+          # The QML is compiled into the binary, so windeployqt has to be pointed at the sources
+          # to know which Qt Quick modules to bring.
+          windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw `
+            --qmldir frontends/qt-standalone/qml dist/brewx-qt.exe
+          Compress-Archive -Path dist/* -DestinationPath brewx-nightly-windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: brewx-nightly-windows-x64.zip
+
+  linux:
+    needs: [meta, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libasound2-dev libgl1-mesa-dev libxkbcommon-dev patchelf zip \
+            qt6-base-dev qt6-base-dev-tools qt6-declarative-dev qt6-declarative-dev-tools \
+            qml6-module-qtcore qml6-module-qtqml qml6-module-qtquick qml6-module-qtquick-controls \
+            qml6-module-qtquick-layouts qml6-module-qtquick-dialogs qml6-module-qtquick-window
+      - name: Qt
+        run: |
+          QMAKE=$(command -v qmake6 || command -v qmake || echo /usr/lib/qt6/bin/qmake6)
+          echo "QMAKE=$QMAKE" >> "$GITHUB_ENV"
+          "$QMAKE" -query QT_VERSION
+      - name: Build
+        env:
+          BREWX_BUILD: ${{ needs.meta.outputs.build }}
+        run: cargo build --release -p brewx-headless -p brewx-standalone-qt
+      - name: Package
+        run: |
+          sh packaging/linux-bundle.sh dist/brewx-nightly-linux-x64
+          (cd dist && zip -qry brewx-nightly-linux-x64.zip brewx-nightly-linux-x64)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/brewx-nightly-linux-x64.zip
+
+  publish:
+    needs: [meta, windows, linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: Manifest
+        env:
+          BUILD: ${{ needs.meta.outputs.build }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          sha() { sha256sum "assets/$1" | cut -d' ' -f1; }
+          cat > assets/nightly.json <<EOF
+          {
+            "version": "0.1.0",
+            "build": "$BUILD",
+            "commit": "${COMMIT::7}",
+            "date": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+            "assets": {
+              "windows-x64": { "file": "brewx-nightly-windows-x64.zip", "sha256": "$(sha brewx-nightly-windows-x64.zip)" },
+              "linux-x64": { "file": "brewx-nightly-linux-x64.zip", "sha256": "$(sha brewx-nightly-linux-x64.zip)" }
+            }
+          }
+          EOF
+          cat assets/nightly.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILD: ${{ needs.meta.outputs.build }}
+        run: |
+          notes="Build automática da main: $BUILD. Sem suporte; use os jogos e o firmware que você já tem. O emulador avisa e se atualiza sozinho."
+          gh release view nightly >/dev/null 2>&1 \
+            || gh release create nightly --title "Nightly $BUILD" --prerelease --notes "$notes"
+          gh release edit nightly --title "Nightly $BUILD" --notes "$notes"
+          gh release upload nightly assets/* --clobber

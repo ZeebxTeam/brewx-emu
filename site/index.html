@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>brewx — emulador de BREW 1.0 a 3.1</title>
+<meta name="description" content="Emulador de aplicativos Qualcomm BREW 1.0 a 3.1, com builds nightly para Windows e Linux.">
+<link rel="icon" type="image/svg+xml" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="./"><img src="icon.svg" alt="" width="28" height="28"> brewx</a>
+  <nav>
+    <a href="#download">Download</a>
+    <a href="#estado">Estado</a>
+    <a href="#como-rodar">Como rodar</a>
+    <a href="https://github.com/ZeebxTeam/brewx-emu">GitHub</a>
+  </nav>
+</header>
+
+<main>
+  <section class="hero">
+    <h1>Seu BREW de volta à vida.</h1>
+    <p class="lead">
+      Emulador de aplicativos <strong>Qualcomm BREW 1.0 a 3.1</strong> escrito em Rust.
+      A versão do BREW e a resolução da tela são detectadas jogo a jogo — cada título foi
+      compilado para um aparelho diferente.
+    </p>
+    <div class="actions" id="download">
+      <a class="button primary" id="download-windows" href="https://github.com/ZeebxTeam/brewx-emu/releases/tag/nightly">
+        Windows x64 <span class="sub" id="windows-build">nightly</span>
+      </a>
+      <a class="button" id="download-linux" href="https://github.com/ZeebxTeam/brewx-emu/releases/tag/nightly">
+        Linux x64 <span class="sub" id="linux-build">nightly</span>
+      </a>
+      <a class="button ghost" href="https://github.com/ZeebxTeam/brewx-emu">Código no GitHub</a>
+    </div>
+    <p class="note" id="nightly-note">
+      Builds nightly geradas toda madrugada (02:00 BRT). Extraia o zip e abra
+      <code>brewx-qt</code> — o próprio emulador avisa quando há uma mais nova e se atualiza
+      com um clique.
+    </p>
+  </section>
+
+  <section class="card" id="release-card">
+    <div>
+      <h2>Última nightly</h2>
+      <p class="muted" id="release-line">consultando o release…</p>
+    </div>
+    <a class="button small" id="release-card-link" href="https://github.com/ZeebxTeam/brewx-emu/releases/tag/nightly">
+      Todas as builds
+    </a>
+  </section>
+
+  <section id="estado">
+    <h2>O que já funciona</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Jogos de verdade</h3>
+        <p>Boot em CPU ARM (Dynarmic), menus, gráficos 2D, bitmaps, fontes embutidas e teclado.
+          Asteroids é jogável; boa parte do corpus de teste chega aos menus.</p>
+      </article>
+      <article class="card">
+        <h3>Detecção por jogo</h3>
+        <p>Versão do BREW e resolução automáticas, com confiança e evidências legíveis — e
+          seletores manuais quando a detecção erra.</p>
+      </article>
+      <article class="card">
+        <h3>Áudio</h3>
+        <p>MIDI, WAVE, CMX (Qualcomm) e QCELP (QCP) decodificados e mixados; o frontend Qt toca
+          pelo dispositivo padrão. SMAF ainda toca em silêncio.</p>
+      </article>
+      <article class="card">
+        <h3>Dois frontends</h3>
+        <p><code>brewx-qt</code> com janela e som, e <code>brewx-headless</code> para inspecionar
+          pacotes, rodar um jogo e medir regressões pela linha de comando.</p>
+      </article>
+      <article class="card">
+        <h3>Pacotes</h3>
+        <p>Lê <code>.mod</code>, <code>.mif</code>, <code>.bar</code> e pastas, incluindo jogos
+          distribuídos em <code>.zip</code>; detecta o layout antigo e o moderno (BREW 3.x).</p>
+      </article>
+      <article class="card">
+        <h3>Licença livre</h3>
+        <p>GPL-2.0-or-later, o mesmo espírito do zeebx-emu. Sem jogos nem firmware no
+          repositório: use os seus dumps.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="como-rodar">
+    <h2>Como rodar</h2>
+    <div class="grid two">
+      <article class="card">
+        <h3>Windows</h3>
+        <ol>
+          <li>Baixe o zip <code>brewx-nightly-windows-x64.zip</code> acima.</li>
+          <li>Extraia em uma pasta sua (o atualizador precisa poder escrever nela).</li>
+          <li>Abra <code>brewx-qt.exe</code> e escolha a pasta de jogos.</li>
+        </ol>
+        <p class="note">O executável não é assinado: o SmartScreen pode pedir
+          “Mais informações → Executar assim mesmo”.</p>
+      </article>
+      <article class="card">
+        <h3>Linux</h3>
+        <ol>
+          <li>Baixe <code>brewx-nightly-linux-x64.zip</code>.</li>
+          <li><code>unzip</code> em uma pasta e rode <code>./brewx-qt</code>.</li>
+          <li>Falta alguma biblioteca do sistema? O erro do <code>ldd</code> diz qual pacote
+            instalar.</li>
+        </ol>
+        <p class="note">A build inclui as bibliotecas do Qt usadas pelo emulador.</p>
+      </article>
+    </div>
+  </section>
+
+  <section>
+    <h2>Linha de comando</h2>
+    <pre><code>brewx-headless info  caminho/para/jogo     # pacotes e a configuração detectada
+brewx-headless run   caminho/para/jogo     # inicia e relata até onde foi
+brewx-headless run   pasta/roms --frames 300  # varre tudo e ranqueia o que falta
+brewx-headless update --check              # há nightly mais nova?</code></pre>
+  </section>
+</main>
+
+<footer>
+  <p>
+    <a href="https://github.com/ZeebxTeam/brewx-emu">GitHub</a> ·
+    <a href="https://github.com/ZeebxTeam/brewx-emu/issues">Problemas</a> ·
+    <a href="https://github.com/ZeebxTeam/brewx-emu/blob/main/docs/runtime.md">Documentação técnica</a>
+  </p>
+  <p class="muted">GPL-2.0-or-later · brewx não distribui jogos nem firmware.</p>
+</footer>
+
+<script src="app.js"></script>
+</body>
+</html>
