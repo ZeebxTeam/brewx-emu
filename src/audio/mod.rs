@@ -8,7 +8,9 @@
 //! synthesis path. Their comments keep the Zeebo titles they cite: those are where the numbers
 //! were measured.
 
+pub mod cmx;
 pub mod midi;
+pub mod qcelp;
 pub mod wav;
 
 use std::rc::Rc;
@@ -110,6 +112,8 @@ pub fn decode(data: &[u8]) -> Option<Sound> {
     match Format::sniff(data) {
         Format::Midi => midi::decode(data),
         Format::Wave => wav::parse(data).ok(),
+        Format::Qcp => qcelp::decode_qcp(data),
+        Format::Cmx => cmx::decode(data).ok(),
         _ => None,
     }
 }

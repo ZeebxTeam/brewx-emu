@@ -69,7 +69,7 @@ impl AdpcmChannel {
 /// The data comes in blocks of `block_align` bytes. Each block starts with four bytes per channel
 /// — the first sample and the table index — and continues with the nibbles. In stereo they
 /// alternate four bytes at a time per channel; in mono, straight through.
-fn decode_ima_adpcm(payload: &[u8], channels: usize, block_align: usize) -> Vec<f32> {
+pub(crate) fn decode_ima_adpcm(payload: &[u8], channels: usize, block_align: usize) -> Vec<f32> {
     if channels == 0 || block_align < 4 * channels {
         return Vec::new();
     }
