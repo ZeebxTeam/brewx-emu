@@ -25,6 +25,10 @@ opções:
   --frames <n>            callbacks de timer a disparar depois do início (padrão 300)
   --screenshot <png>      com um pacote só, salva a tela final
   --audio <wav>           com um pacote só, salva o som tocado, no ritmo do relógio do jogo
+  --log <arquivo>         com um pacote só, grava o log do jogo, os recursos que faltaram e os
+                          métodos sem implementação (e, com --trace, as chamadas de API)
+  --trace <filtro>        inclui no log as chamadas cujo nome contém o filtro; vazio ou * = todas
+                          (sem --log, continua saindo no stderr, como BREWX_TRACE)
 
   --keys <f:tecla,...>    aperta a tecla no frame f (solta 3 frames depois); teclas: up, down,
                           left, right, select, clr, soft1, soft2, star, pound, 0-9
@@ -47,6 +51,8 @@ fn run(args: &[String]) -> Result<(), String> {
     let mut frames = 300;
     let mut screenshot: Option<String> = None;
     let mut audio_path: Option<String> = None;
+    let mut log_path: Option<PathBuf> = None;
+    let mut trace: Option<String> = None;
     let mut keys: Vec<(u32, u32)> = Vec::new();
     let mut check_only = false;
     let mut positional = Vec::new();
@@ -74,6 +80,8 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             "--screenshot" => screenshot = Some(value(arg)?),
             "--audio" => audio_path = Some(value(arg)?),
+            "--log" => log_path = Some(PathBuf::from(value(arg)?)),
+            "--trace" => trace = Some(value(arg)?),
             "--keys" => keys = parse_keys(&value(arg)?)?,
             "--check" => check_only = true,
             "--frames" => {
@@ -101,10 +109,14 @@ fn run(args: &[String]) -> Result<(), String> {
             // ordered by reach.
             let mut missing: BTreeMap<String, usize> = BTreeMap::new();
             let mut classes: BTreeMap<u32, usize> = BTreeMap::new();
+            let runtime_log = brewx::RuntimeLog {
+                path: log_path.clone(),
+                trace: trace.clone(),
+            };
             for pkg in &packages {
                 let mut audio = Vec::new();
                 let capture = (single && audio_path.is_some()).then_some(&mut audio);
-                match brewx::run(pkg, &config, frames, &keys, capture) {
+                match brewx::run(pkg, &config, frames, &keys, capture, &runtime_log) {
                     Ok((resolved, report, screen)) if single => {
                         print!("{}", brewx::describe_run(pkg, &resolved, &report));
                         if let Some(path) = &screenshot {

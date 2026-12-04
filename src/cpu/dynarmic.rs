@@ -317,6 +317,10 @@ impl CpuBackend for DynarmicCpu {
         self.semihosting.borrow().clone()
     }
 
+    fn take_semihosting(&mut self) -> String {
+        std::mem::take(&mut *self.semihosting.borrow_mut())
+    }
+
     fn run(&mut self, pc: u32, max_instructions: u64) -> Result<StopReason, CpuError> {
         let jit = self.jit_mut()?;
         // Bit 0 is the mode, not part of the address: an `lr` saved by Thumb code has it set.

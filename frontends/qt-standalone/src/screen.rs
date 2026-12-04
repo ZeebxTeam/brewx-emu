@@ -21,7 +21,9 @@ pub mod qobject {
         #[qml_element]
         #[base = FrameItem]
         #[qproperty(QString, status)]
+        #[qproperty(QString, log_path)]
         #[qproperty(bool, running)]
+        #[qproperty(bool, logging)]
         type GameScreen = super::GameScreenRust;
 
         #[inherit]
@@ -44,6 +46,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "keyEvent"]
         fn key_event(self: Pin<&mut Self>, key: i32, pressed: bool) -> bool;
+
+        /// Starts the runtime journal, or stops it. `filter` selects API calls by name; an empty
+        /// filter traces all of them. Returns the message to show in the interface.
+        #[qinvokable]
+        #[cxx_name = "toggleLog"]
+        fn toggle_log(self: Pin<&mut Self>, filter: &QString) -> QString;
     }
 
     // Without this the generated constructor passes the `QObject*` parent to the base, which
@@ -66,7 +74,11 @@ const MAX_STEP_MS: u64 = 100;
 #[derive(Default)]
 pub struct GameScreenRust {
     status: QString,
+    log_path: QString,
     running: bool,
+    logging: bool,
+    /// The package name, used in the log's file name.
+    game_name: String,
     machine: Option<Machine>,
     last_tick: Option<Instant>,
     shown_updates: u64,
@@ -105,6 +117,10 @@ impl qobject::GameScreen {
                 if let Some(sound) = rust.sound.as_mut() {
                     sound.clear();
                 }
+                if let Some(old) = rust.machine.as_mut() {
+                    old.close_log();
+                }
+                rust.game_name = pkg.name.clone();
                 rust.machine = Some(machine);
                 rust.last_tick = None;
                 rust.shown_updates = u64::MAX;
@@ -117,6 +133,8 @@ impl qobject::GameScreen {
             }
         };
         self.as_mut().set_status(QString::from(&status));
+        self.as_mut().set_logging(false);
+        self.as_mut().set_log_path(QString::from(""));
         let running = self.machine.is_some();
         self.as_mut().set_running(running);
         self.as_mut().tick();
@@ -154,6 +172,12 @@ impl qobject::GameScreen {
         if let Some(reason) = halted
             && self.running
         {
+            if let Some(machine) = self.as_mut().rust_mut().machine.as_mut() {
+                machine.close_log();
+                machine.set_trace(None);
+            }
+            self.as_mut().set_logging(false);
+            self.as_mut().set_log_path(QString::from(""));
             let status = format!("{} — parou: {reason}", self.status);
             self.as_mut().set_status(QString::from(&status));
             self.as_mut().set_running(false);
@@ -169,6 +193,78 @@ impl qobject::GameScreen {
         }
         true
     }
+
+    fn toggle_log(mut self: Pin<&mut Self>, filter: &QString) -> QString {
+        // An empty filter traces every call; anything else keeps only the calls whose name
+        // contains it.
+        let filter = filter.to_string();
+        let trace = if filter.trim().is_empty() {
+            String::new()
+        } else {
+            filter.trim().to_owned()
+        };
+        let mut rust = self.as_mut().rust_mut();
+        let game_name = rust.game_name.clone();
+        let Some(machine) = rust.machine.as_mut() else {
+            return QString::from("Nenhum jogo aberto.");
+        };
+        if machine.is_logging() {
+            let path = machine
+                .log_path()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default();
+            machine.close_log();
+            machine.set_trace(None);
+            drop(rust);
+            self.as_mut().set_logging(false);
+            self.as_mut().set_log_path(QString::from(""));
+            return QString::from(&format!("Log encerrado: {path}"));
+        }
+        let path = brewx::default_data_dir()
+            .join("logs")
+            .join(log_file_name(&game_name));
+        let filter_label = if trace.is_empty() {
+            "todas as chamadas".to_owned()
+        } else {
+            format!("chamadas com {trace:?}")
+        };
+        match machine.open_log(&path) {
+            Ok(()) => {
+                machine.set_trace(Some(trace));
+                drop(rust);
+                self.as_mut().set_logging(true);
+                self.as_mut()
+                    .set_log_path(QString::from(&path.to_string_lossy().to_string()));
+                QString::from(&format!(
+                    "Gravando log em {}\n(filtro: {filter_label})",
+                    path.display()
+                ))
+            }
+            Err(e) => QString::from(&format!("Não foi possível abrir o log: {e}")),
+        }
+    }
+}
+
+/// The log file name: the game and the moment, so two sessions never overwrite each other.
+fn log_file_name(game: &str) -> String {
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let game: String = game
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!(
+        "{}-{seconds}.log",
+        if game.is_empty() { "jogo" } else { &game }
+    )
 }
 
 /// Keyboard → handset keypad: arrows, Enter/Space for select, Backspace/Esc for clear, F1/F2

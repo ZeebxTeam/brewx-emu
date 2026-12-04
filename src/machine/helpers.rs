@@ -323,7 +323,6 @@ impl Machine {
                 };
                 let fmt = String::from_utf8_lossy(&self.cstr(a(self, fmt_at)?)?).into_owned();
                 let text = if name.starts_with('v') {
-                    // A `va_list` on ARM is a pointer to the arguments, one word each.
                     let list = a(self, fmt_at + 1)?;
                     cformat::format(&fmt, &mut Args::in_memory(self, list))
                 } else {
@@ -575,10 +574,15 @@ impl<'m> Args<'m> {
     }
 
     fn in_memory(machine: &'m Machine, list: u32) -> Self {
+        // `AEEOldVaList` is `int **` on ARM: what `vsnprintf` receives is the address of the
+        // `va_list` variable, and its first word points at the argument area. Reading `list`
+        // itself hands `%d` the stack pointer — that is the nine-digit number Orcs & Elves 2
+        // showed as health and armour.
+        let args = machine.cpu.read_u32(list).unwrap_or(list);
         Self {
             machine,
             next: 0,
-            list: Some(list),
+            list: Some(args),
         }
     }
 }
@@ -730,5 +734,39 @@ mod tests {
         assert_eq!(compare(b"abc", b"abd", false) as i32, -1);
         assert_eq!(compare(b"ABC", b"abc", true), 0);
         assert_eq!(compare(b"b", b"a", false), 1);
+    }
+
+    /// `AEEOldVaList` is `int **`: `vsnprintf` gets the address of the `va_list` variable, and
+    /// its first word points at the arguments. Reading the first word as the argument printed
+    /// the stack pointer — the nine-digit health in Orcs & Elves II.
+    #[test]
+    fn a_va_list_is_dereferenced_before_the_arguments() {
+        let mut code = 0xeaff_fffeu32.to_le_bytes().to_vec();
+        code.resize(0x100, 0);
+        let image = zeebx_core::formats::modfile::ModImage::parse(code).unwrap();
+        let loaded =
+            crate::loader::load(&image, 0x10000, zeebx_core::layout::HELPER_VERSION).unwrap();
+        let config = super::super::MachineConfig {
+            version: crate::version::BrewVersion::V3_1,
+            resolution: crate::display::Resolution::new(176, 220),
+            heap_size: zeebx_core::layout::DEFAULT_HEAP_SIZE,
+            app_dir: std::env::temp_dir(),
+            module_name: "teste".into(),
+            data_dir: std::env::temp_dir().join("brewx-va-list"),
+        };
+        let mut machine = Machine::new(&loaded, config).unwrap();
+
+        let list = 0x1000_0100; // the `va_list` variable: one pointer, to the arguments
+        let args = 0x1000_0200;
+        machine.cpu.write_u32(list, args).unwrap();
+        machine.cpu.write_u32(args, 42).unwrap();
+        machine.cpu.write_u32(args + 4, 7).unwrap();
+
+        let mut source = Args::in_memory(&machine, list);
+        assert_eq!(
+            cformat::format("%d %d", &mut source),
+            "42 7",
+            "the words come from the area the va_list points at"
+        );
     }
 }

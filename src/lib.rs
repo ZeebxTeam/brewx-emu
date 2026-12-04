@@ -178,15 +178,36 @@ const IDLE_SOUND_LAPS: u32 = 16;
 /// The rate `run` renders sound at.
 pub const AUDIO_RATE: u32 = 22_050;
 
+/// The runtime journal of a `run`: where it goes and which API calls it includes.
+///
+/// The `None` fields leave the environment alone (`BREWX_LOG` / `BREWX_TRACE`), which is how a
+/// script was already able to ask for a log.
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeLog {
+    /// The file to record. `None` keeps the journal out of disk.
+    pub path: Option<std::path::PathBuf>,
+    /// API calls whose name contains this text; `Some("")` is every call.
+    pub trace: Option<String>,
+}
+
 pub fn run(
     pkg: &Package,
     config: &LaunchConfig,
     frames: u32,
     keys: &[(u32, u32)],
     mut audio: Option<&mut Vec<i16>>,
+    log: &RuntimeLog,
 ) -> Result<(Resolved, machine::Report, video::Framebuffer), String> {
     const HOLD_FRAMES: u32 = 3;
     let (resolved, mut machine) = start(pkg, config)?;
+    if let Some(filter) = &log.trace {
+        machine.set_trace(Some(filter.clone()));
+    }
+    if let Some(path) = &log.path {
+        machine
+            .open_log(path)
+            .map_err(|e| format!("log {}: {e}", path.display()))?;
+    }
     // Sound is rendered in step with the virtual clock, so the file is what a player would
     // have heard at the game's own pace, however fast the run went.
     let mut rendered_ms = machine.now_ms();
@@ -229,6 +250,7 @@ pub fn run(
         };
         render(&mut machine, &mut rendered_ms);
     }
+    machine.close_log();
     Ok((resolved, machine.report(), machine.screen().clone()))
 }
 

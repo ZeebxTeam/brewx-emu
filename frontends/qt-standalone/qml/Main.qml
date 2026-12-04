@@ -342,6 +342,11 @@ ApplicationWindow {
                         anchors.fill: parent
                         focus: true
                         Keys.onPressed: (event) => {
+                            if (event.key === Qt.Key_L && (event.modifiers & Qt.ControlModifier)) {
+                                report.text = screen.toggleLog(logFilter.text)
+                                event.accepted = true
+                                return
+                            }
                             if (!event.isAutoRepeat && screen.keyEvent(event.key, true))
                                 event.accepted = true
                         }
@@ -375,6 +380,20 @@ ApplicationWindow {
                     text: screen.status.length > 0
                           ? screen.status + "   ·   setas, Enter = OK, Backspace = voltar, F1/F2 = soft keys, 0-9 * #"
                           : "Nenhum jogo aberto"
+                }
+                TextField {
+                    id: logFilter
+                    Layout.preferredWidth: 160
+                    font.pointSize: 8
+                    placeholderText: "filtro de log (vazio ou * = tudo)"
+                }
+                Button {
+                    text: screen.logging ? "Parar log" : "Log"
+                    font.pointSize: 8
+                    enabled: screen.running
+                    onClicked: report.text = screen.toggleLog(logFilter.text)
+                    ToolTip.visible: hovered
+                    ToolTip.text: "Grava as mensagens do jogo e as chamadas de API em um arquivo (Ctrl+L)"
                 }
                 Label {
                     opacity: 0.6

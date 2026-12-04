@@ -171,6 +171,28 @@ step with the virtual clock, `brewx-qt` feeds the sound card through `cpal`.
 With this, Street Fighter II, Detonate, Dragon Island, Jewel Quest, Quebra-Cabeça, Samurai and
 Spider-Man play their MIDI music.
 
+## Runtime log
+
+`machine/journal.rs` is the journal a frontend can open while the game runs. Each line is
+flushed as it is written, because the interesting line is the one right before a crash or a
+wrong frame. It records:
+
+- the game's own messages: `DBGPRINTF`, ARM semihosting and the missing resources;
+- each unimplemented API method, once, with the frame it first appeared in;
+- with a filter, the API calls whose name contains it (`IDisplay`, `IFileMgr`, `vsnprintf`).
+  An empty filter (or `*`) traces every call.
+
+`brewx-headless --log out.log [--trace IDisplay]` opens it for a script, and `BREWX_LOG` /
+`BREWX_TRACE` do the same through the environment. The Qt interface has a **Log** button: it
+asks for a filter (empty = every call) and writes to `<data dir>/logs/<game>-<seconds>.log`
+while the game runs; Ctrl+L toggles the same thing. The header of the file names the build, the
+module and the chosen BREW version and resolution.
+
+One bug this log exposed: `AEEOldVaList` is `int **` on ARM. `vsnprintf` receives the address of
+the `va_list` variable, not the argument area, so the first `%d` printed the stack pointer —
+Orcs & Elves II showed `537919044` as health and armour. `Args::in_memory` now reads the pointer
+inside the `va_list` before the words.
+
 ## Known gaps
 
 - Slot order comes from SDK 4.0.2 (`zeebx-core`) and, for the interfaces it lacks, from

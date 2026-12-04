@@ -99,6 +99,10 @@ pub trait CpuBackend {
     /// their debug log.
     fn semihosting(&self) -> String;
 
+    /// Takes the semihosting text accumulated so far, leaving the buffer empty. The runtime
+    /// journal drains it at every frame so a crash does not take the last lines with it.
+    fn take_semihosting(&mut self) -> String;
+
     fn read_u32(&self, addr: u32) -> Result<u32, CpuError> {
         let mut b = [0; 4];
         self.read_mem(addr, &mut b)?;

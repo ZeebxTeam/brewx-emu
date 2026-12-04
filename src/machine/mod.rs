@@ -12,6 +12,7 @@ mod database;
 mod display;
 mod files;
 mod helpers;
+mod journal;
 pub mod legacy;
 mod media;
 mod resources;
@@ -304,9 +305,21 @@ pub struct Machine {
     records: HashMap<u32, database::Record>,
     report: Report,
     recent: VecDeque<String>,
-    /// `BREWX_TRACE=<substring>`: API calls whose name contains it go to stderr with their
-    /// first arguments. For debugging a game without rebuilding.
-    trace: Option<String>,
+    /// The runtime log: the game's own messages and, optionally, the API calls it makes.
+    journal: journal::Journal,
+}
+
+/// What the first lines of a runtime log say: enough to reproduce the run.
+fn journal_header(config: &MachineConfig) -> String {
+    let r = config.resolution;
+    format!(
+        "brewx {}\nmodule: {}\nbrew: {}  screen: {}x{}\n---\n",
+        crate::version(),
+        config.module_name,
+        config.version,
+        r.width,
+        r.height
+    )
 }
 
 impl Machine {
@@ -351,6 +364,13 @@ impl Machine {
         let r = config.resolution;
         let mut colors = [Rgb::BLACK; 8];
         colors[CLR_USER_BACKGROUND] = Rgb::WHITE;
+        // `BREWX_LOG=<arquivo>` records from boot, for a script or a bug report. The Qt
+        // interface normally opens the journal from its own button, after boot.
+        let mut journal =
+            journal::Journal::new(std::env::var("BREWX_TRACE").ok().filter(|t| !t.is_empty()));
+        if let Ok(path) = std::env::var("BREWX_LOG") {
+            let _ = journal.open(std::path::Path::new(&path), &journal_header(&config));
+        }
         Ok(Self {
             cpu,
             heap: Heap::new(HEAP_BASE, config.heap_size),
@@ -414,7 +434,7 @@ impl Machine {
                 log: Vec::new(),
             },
             recent: VecDeque::new(),
-            trace: std::env::var("BREWX_TRACE").ok().filter(|t| !t.is_empty()),
+            journal,
         })
     }
 
@@ -493,6 +513,57 @@ impl Machine {
         &self.screen
     }
 
+    /// Starts recording the runtime journal at `path`: the game's messages, the missing calls and,
+    /// when a filter was set with [`Machine::set_trace`], the API calls. A frontend calls this
+    /// from its own control while the game runs.
+    pub fn open_log(&mut self, path: &std::path::Path) -> std::io::Result<()> {
+        self.journal.open(path, &journal_header(&self.config))?;
+        // A frontend opens the journal after boot, and the calls made while the game was
+        // starting are often the ones that matter. What the report already holds goes in first.
+        if !self.report.log.is_empty() {
+            self.journal.write("[brewx] antes do log:");
+            for line in &self.report.log {
+                self.journal.write(line);
+            }
+        }
+        if !self.report.missing.is_empty() {
+            self.journal.write("[brewx] recursos que faltaram:");
+            for item in &self.report.missing {
+                self.journal.write(item);
+            }
+        }
+        if !self.report.unimplemented.is_empty() {
+            self.journal
+                .write("[brewx] métodos sem implementação até aqui:");
+            for (name, count) in &self.report.unimplemented {
+                self.journal.write(&format!("  {count:>6}  {name}"));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn close_log(&mut self) {
+        self.journal.close();
+    }
+
+    pub fn is_logging(&self) -> bool {
+        self.journal.is_recording()
+    }
+
+    pub fn log_path(&self) -> Option<&std::path::Path> {
+        self.journal.path()
+    }
+
+    /// Which API calls go to the journal: `None` for none, `Some("")` for all, otherwise the
+    /// call name has to contain the text. Also the switch the `BREWX_TRACE` variable sets.
+    pub fn set_trace(&mut self, filter: Option<String>) {
+        self.journal.set_trace(filter);
+    }
+
+    pub fn trace(&self) -> Option<&str> {
+        self.journal.trace()
+    }
+
     /// Whether a callback of the game's own is pending, as opposed to only sound notifications.
     /// A game waiting for a key with its music looping has none: `brewx-headless` stops there
     /// instead of replaying the song forever.
@@ -564,6 +635,7 @@ impl Machine {
         let result = self.call(timer.func, &args);
         self.report.frames += 1;
         self.report.stage = Stage::Running;
+        self.drain_semihosting();
         self.settle(result)
     }
 
@@ -580,6 +652,7 @@ impl Machine {
         };
         for &evt in events {
             let result = self.call(self.handle_event, &[self.applet, evt, code, 0]);
+            self.drain_semihosting();
             if !self.settle(result) {
                 return;
             }
@@ -727,18 +800,22 @@ impl Machine {
             self.recent.pop_front();
         }
         self.recent.push_back(name.clone());
-        if let Some(filter) = &self.trace
-            && name.contains(filter.as_str())
-        {
+        let tracing = self
+            .journal
+            .trace()
+            .is_some_and(|filter| name.contains(filter));
+        if tracing {
             let args: Vec<String> = (0..9)
                 .map(|i| self.arg(i).map_or("?".into(), |v| format!("{v:#x}")))
                 .collect();
-            eprintln!(
+            let line = format!(
                 "[{}] {name}({}) lr={:#x}",
                 self.report.frames,
                 args.join(", "),
                 self.cpu.read_reg(Reg::Lr)
             );
+            eprintln!("{line}");
+            self.journal.write(&line);
         }
 
         let (iface, slot) = match target {
@@ -811,7 +888,17 @@ impl Machine {
             _ => None,
         });
         served.unwrap_or_else(|| {
-            *self.report.unimplemented.entry(name).or_default() += 1;
+            let entry = self.report.unimplemented.entry(name.clone()).or_default();
+            let first = *entry == 0;
+            *entry += 1;
+            // Once per method: a game that polls an unimplemented call would otherwise fill the
+            // journal with the same line.
+            if first {
+                self.journal.write_at(
+                    self.report.frames,
+                    &format!("[brewx] sem implementação: {name}"),
+                );
+            }
             SUCCESS
         })
     }
@@ -891,8 +978,21 @@ impl Machine {
     }
 
     fn log(&mut self, line: String) {
+        self.journal.write_at(self.report.frames, &line);
         if self.report.log.len() < LOG_LINES {
             self.report.log.push(line);
+        }
+    }
+
+    /// Moves semihosting output into the journal at every frame, so the file keeps what came
+    /// before a crash. Without a journal the report collects it at the end, as before.
+    fn drain_semihosting(&mut self) {
+        if !self.journal.is_recording() {
+            return;
+        }
+        let text = self.cpu.take_semihosting();
+        for line in text.lines() {
+            self.log(format!("[semihosting] {line}"));
         }
     }
 

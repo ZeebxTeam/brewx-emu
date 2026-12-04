@@ -103,6 +103,8 @@ cargo build -p brewx-headless                         # CLI
 ./target/debug/brewx-headless run roms/_extracted/Asteroids --keys 100:select --screenshot /tmp/a.png
 ./target/debug/brewx-headless run roms/_extracted/StreetFighter2CE --audio /tmp/sf2.wav  # hear it
 BREWX_TRACE=IDisplay:: ./target/debug/brewx-headless run <game> --frames 5   # calls + args on stderr
+./target/debug/brewx-headless run <game> --log /tmp/game.log --trace IDisplay  # journal to a file
+# In brewx-qt: the "Log" button (Ctrl+L) opens <data dir>/logs/<game>-<seconds>.log while playing.
 ./target/debug/brewx-headless update --check                               # latest nightly
 
 cargo test -p brewx -p brewx-update                    # library + updater
