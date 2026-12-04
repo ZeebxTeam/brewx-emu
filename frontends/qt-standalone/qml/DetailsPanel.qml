@@ -3,28 +3,30 @@ import QtQuick.Controls.Fusion
 import QtQuick.Layouts
 import brewx
 
-// What brewx decided about the package and why: the settings that override the detection,
-// the detection report and the runtime journal.
+// What brewx decided about a package and why: the settings that override the detection, the
+// detection report and, with the game running, the runtime journal. Shown beside the game and in
+// the library's details dialog; the choice itself lives in the window, so both show the same.
 Rectangle {
     id: panel
 
-    property alias versionModel: versionBox.model
-    property alias resolutionModel: resolutionBox.model
-    property alias versionIndex: versionBox.currentIndex
-    property alias resolutionIndex: resolutionBox.currentIndex
-    property alias logFilter: filter.text
+    property var versionModel: []
+    property var resolutionModel: []
+    property int versionIndex: 0
+    property int resolutionIndex: 0
 
     property string report: ""
-    property bool hasPackage: false
+    // With the game running: the journal section and "restart with these settings".
+    property bool inGame: false
     property bool running: false
     property bool logging: false
-    property string logPath: ""
     property string logMessage: ""
+    property alias logFilter: filter.text
 
-    signal settingsChanged()
+    signal versionPicked(int index)
+    signal resolutionPicked(int index)
     signal restartRequested()
     signal logToggled()
-    // A selector gives the keyboard back to the game.
+    // A selector gives the keyboard back.
     signal done()
 
     color: Theme.panel
@@ -51,17 +53,19 @@ Rectangle {
             rowSpacing: 6
             Label { text: "Versão BREW"; color: Theme.muted }
             ComboBox {
-                id: versionBox
                 Layout.fillWidth: true
                 focusPolicy: Qt.NoFocus
-                onActivated: { panel.settingsChanged(); panel.done() }
+                model: panel.versionModel
+                currentIndex: panel.versionIndex
+                onActivated: (index) => { panel.versionPicked(index); panel.done() }
             }
             Label { text: "Resolução"; color: Theme.muted }
             ComboBox {
-                id: resolutionBox
                 Layout.fillWidth: true
                 focusPolicy: Qt.NoFocus
-                onActivated: { panel.settingsChanged(); panel.done() }
+                model: panel.resolutionModel
+                currentIndex: panel.resolutionIndex
+                onActivated: (index) => { panel.resolutionPicked(index); panel.done() }
             }
         }
         Label {
@@ -74,7 +78,7 @@ Rectangle {
         }
         BarButton {
             Layout.fillWidth: true
-            visible: panel.hasPackage
+            visible: panel.inGame
             outlined: true
             text: "Reiniciar com estes ajustes"
             shortcut: "Ctrl+R"
@@ -93,8 +97,7 @@ Rectangle {
             TextArea {
                 readOnly: true
                 selectByMouse: true
-                // The report's columns line up only unwrapped; the hint without a package is prose.
-                wrapMode: panel.hasPackage ? TextEdit.NoWrap : TextEdit.Wrap
+                wrapMode: TextEdit.NoWrap
                 text: panel.report
                 color: Theme.text
                 font.family: Theme.mono
@@ -107,12 +110,18 @@ Rectangle {
             }
         }
 
-        Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.line }
+        Rectangle {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 1
+            color: Theme.line
+            visible: panel.inGame
+        }
 
-        SectionTitle { text: "Log de execução" }
+        SectionTitle { text: "Log de execução"; visible: panel.inGame }
 
         RowLayout {
             Layout.fillWidth: true
+            visible: panel.inGame
             spacing: 6
             TextField {
                 id: filter
@@ -133,7 +142,7 @@ Rectangle {
         }
         Label {
             Layout.fillWidth: true
-            visible: text.length > 0
+            visible: panel.inGame && text.length > 0
             wrapMode: Text.WrapAnywhere
             color: panel.logging ? Theme.accentLight : Theme.muted
             font.pointSize: 8

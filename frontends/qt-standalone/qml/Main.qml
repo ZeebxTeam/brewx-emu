@@ -6,14 +6,16 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import brewx
 
+// Two screens in one window, as in zeebx-emu: the library, and the game on its own once one is
+// chosen. Back to the library closes the game.
 ApplicationWindow {
     id: window
-    width: 1200
+    width: 1100
     height: 720
-    minimumWidth: 760
+    minimumWidth: 720
     minimumHeight: 480
     visible: true
-    title: window.hasGame ? screen.game + " \u2014 brewx" : "brewx"
+    title: window.playing && screen.game.length > 0 ? screen.game + " \u2014 brewx" : "brewx"
     color: Theme.bg
 
     palette {
@@ -43,14 +45,25 @@ ApplicationWindow {
     property string screenshotPath: ""
     property int screenshotDelay: 300
 
-    // The package opened last (even if it failed): what "Reiniciar" and the report use.
+    // The game screen is in front. It stays there when a restart fails, so the error shows
+    // where the game was.
+    property bool playing: false
+    // The package opened last: what "Reiniciar" opens again.
     property string currentPath: ""
     property bool paused: false
-    property string report: ""
     property string logMessage: ""
-    readonly property bool hasGame: screen.game.length > 0
+    // Why the last game chosen in the library did not open.
+    property string libraryMessage: ""
+    // The selectors' indices (0 is automatic), shared by the details beside the game and the
+    // library's details dialog.
+    property int versionIndex: 0
+    property int resolutionIndex: 0
+    readonly property var versionOptions: inspector.versionOptions()
+    readonly property var resolutionOptions: inspector.resolutionOptions()
+
+    readonly property alias screen: gameView.screen
     readonly property bool fullScreen: window.visibility === Window.FullScreen
-    // What F11 goes back to: a maximized window stays maximized.
+    // What leaving full screen goes back to: a maximized window stays maximized.
     property int restoreVisibility: Window.Windowed
 
     Inspector { id: inspector }
@@ -81,8 +94,9 @@ ApplicationWindow {
     Settings {
         id: settings
         property string romsFolder: ""
-        property bool showLibrary: true
-        property bool showDetails: true
+        // 0 grid, 1 list.
+        property int libraryView: 0
+        property bool showDetails: false
     }
 
     // A local path from a `file:` URL. Windows URLs are `file:///E:/roms`: dropping only the
@@ -100,9 +114,10 @@ ApplicationWindow {
 
     readonly property string romsFolder: settings.romsFolder.length > 0
                                          ? localPath(settings.romsFolder) : ""
+    property var games: []
 
     function scanRoms() {
-        library.games = romsFolder.length > 0 ? JSON.parse(inspector.scan(romsFolder)) : []
+        games = romsFolder.length > 0 ? JSON.parse(inspector.scan(romsFolder)) : []
     }
 
     function setRomsFolder(folder) {
@@ -110,11 +125,14 @@ ApplicationWindow {
         scanRoms()
     }
 
-    function inspect() {
-        report = currentPath.length > 0
-                ? inspector.inspect(currentPath, details.versionIndex, details.resolutionIndex)
-                : "Nenhum jogo escolhido.\n\nEscolha um na biblioteca, use Abrir (Ctrl+O) ou "
-                  + "arraste um .mod, .mif, .zip ou uma pasta para a janela."
+    // The library's icon for what was opened: the `.mod` itself, or the folder it is in when
+    // the game came from the command line or a drop.
+    function iconFor(path) {
+        const norm = p => p.replace(/\\/g, "/").replace(/\/$/, "").toLowerCase()
+        const wanted = norm(path)
+        const entry = games.find(g => norm(g.path) === wanted
+                                      || norm(g.path).startsWith(wanted + "/"))
+        return entry ? entry.icon : ""
     }
 
     function openPath(path) {
@@ -123,13 +141,31 @@ ApplicationWindow {
         currentPath = path
         paused = false
         logMessage = ""
-        inspect()
-        screen.open(path, details.versionIndex, details.resolutionIndex)
-        playFocus()
+        libraryMessage = ""
+        screen.open(path, versionIndex, resolutionIndex)
+        if (screen.game.length > 0) {
+            playing = true
+        } else if (!playing) {
+            // From the library, a package that does not open does not leave it.
+            libraryMessage = "Não foi possível abrir " + path + ": " + screen.problem
+            screen.close()
+        }
+        focusCurrent()
     }
 
     function restart() {
         openPath(currentPath)
+    }
+
+    function closeGame() {
+        if (!playing)
+            return
+        screen.close()
+        paused = false
+        playing = false
+        if (fullScreen)
+            window.visibility = restoreVisibility
+        focusCurrent()
     }
 
     function toggleLog() {
@@ -145,17 +181,15 @@ ApplicationWindow {
             restoreVisibility = window.visibility
             window.showFullScreen()
         }
-        playFocus()
+        focusCurrent()
     }
 
-    // The keyboard belongs to the game unless a field asked for it.
-    function playFocus() {
-        screen.forceActiveFocus()
-    }
-
-    function iconFor(path) {
-        const entry = library.games.find(g => g.path === path)
-        return entry ? entry.icon : ""
+    // The keyboard goes to the game while playing, to the games' grid or list otherwise.
+    function focusCurrent() {
+        if (playing)
+            gameView.takeFocus()
+        else
+            library.focusView()
     }
 
     Component.onCompleted: {
@@ -163,7 +197,7 @@ ApplicationWindow {
         if (initialPath.length > 0)
             openPath(initialPath)
         else
-            inspect()
+            focusCurrent()
         if (screenshotPath.length > 0)
             shotTimer.start()
         if (updater.automatic())
@@ -185,36 +219,42 @@ ApplicationWindow {
     Timer {
         interval: 16
         repeat: true
-        running: screen.running && !window.paused
+        running: window.playing && screen.running && !window.paused
         onTriggered: screen.tick()
     }
 
     Shortcut { sequences: [StandardKey.Open]; onActivated: fileDialog.open() }
     Shortcut {
+        sequences: [StandardKey.Find]
+        enabled: !window.playing
+        onActivated: library.focusSearch()
+    }
+    Shortcut {
+        sequences: ["Ctrl+W"]
+        enabled: window.playing
+        onActivated: window.closeGame()
+    }
+    Shortcut {
         sequence: "Ctrl+P"
-        enabled: screen.running
+        enabled: window.playing && screen.running
         onActivated: window.paused = !window.paused
     }
     Shortcut {
         sequence: "Ctrl+R"
-        enabled: window.currentPath.length > 0
+        enabled: window.playing
         onActivated: window.restart()
     }
     Shortcut { sequence: "F11"; onActivated: window.toggleFullScreen() }
     Shortcut {
         sequence: "Ctrl+L"
-        enabled: screen.running || screen.logging
+        enabled: window.playing && (screen.running || screen.logging)
         onActivated: window.toggleLog()
     }
     Shortcut {
-        sequences: [StandardKey.Find]
-        onActivated: {
-            settings.showLibrary = true
-            library.focusSearch()
-        }
+        sequence: "Ctrl+I"
+        enabled: window.playing
+        onActivated: settings.showDetails = !settings.showDetails
     }
-    Shortcut { sequence: "Ctrl+B"; onActivated: settings.showLibrary = !settings.showLibrary }
-    Shortcut { sequence: "Ctrl+I"; onActivated: settings.showDetails = !settings.showDetails }
     Shortcut { sequence: "Ctrl+K"; onActivated: keysPopup.open() }
 
     FolderDialog {
@@ -241,7 +281,26 @@ ApplicationWindow {
 
     KeysPopup {
         id: keysPopup
-        onClosed: window.playFocus()
+        onClosed: window.focusCurrent()
+    }
+
+    DetailsDialog {
+        id: detailsDialog
+        onPlay: (path) => window.openPath(path)
+        onClosed: window.focusCurrent()
+
+        DetailsPanel {
+            anchors.fill: parent
+            versionModel: window.versionOptions
+            resolutionModel: window.resolutionOptions
+            versionIndex: window.versionIndex
+            resolutionIndex: window.resolutionIndex
+            report: detailsDialog.visible
+                    ? inspector.inspect(detailsDialog.path, window.versionIndex, window.resolutionIndex)
+                    : ""
+            onVersionPicked: (index) => window.versionIndex = index
+            onResolutionPicked: (index) => window.resolutionIndex = index
+        }
     }
 
     Pane {
@@ -250,478 +309,98 @@ ApplicationWindow {
         padding: 0
         background: Rectangle { color: Theme.bg }
 
-        ColumnLayout {
+        LibraryView {
+            id: library
             anchors.fill: parent
-            spacing: 0
-
-            UpdateBanner {
-                Layout.fillWidth: true
-                visible: !window.updateDismissed && !window.fullScreen
-                         && (window.updateState.busy || window.updateState.available
-                             || window.updateState.error)
-                info: window.updateState
-                onInstall: updater.install()
-                onDismiss: window.updateDismissed = true
+            visible: !window.playing
+            games: window.games
+            folder: window.romsFolder
+            viewMode: settings.libraryView
+            message: window.libraryMessage
+            updateState: window.updateState
+            updateDismissed: window.updateDismissed
+            canUpdate: updater.automatic()
+            onPlay: (path) => window.openPath(path)
+            onDetails: (path, title) => {
+                detailsDialog.path = path
+                detailsDialog.title = title
+                detailsDialog.open()
             }
-
-            // The top bar.
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: Theme.barHeight
-                visible: !window.fullScreen
-                color: Theme.panel
-
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: Theme.gap
-
-                    Image {
-                        source: "../icons/brewx-64.png"
-                        Layout.preferredWidth: 26
-                        Layout.preferredHeight: 26
-                        mipmap: true
-                    }
-                    Label {
-                        Layout.rightMargin: 12
-                        textFormat: Text.StyledText
-                        text: "brew<font color='" + Theme.accent + "'>x</font>"
-                        font.bold: true
-                        font.pointSize: 14
-                    }
-                    BarButton {
-                        text: "Biblioteca"
-                        checkable: true
-                        checked: settings.showLibrary
-                        shortcut: "Ctrl+B"
-                        tip: "Mostra ou esconde a lista de jogos"
-                        onToggled: settings.showLibrary = checked
-                    }
-
-                    Item { Layout.fillWidth: true }
-
-                    BarButton {
-                        id: openButton
-                        text: "Abrir  \u25be"
-                        highlighted: true
-                        tip: "Abre um jogo fora da biblioteca"
-                        onClicked: openMenu.open()
-
-                        Menu {
-                            id: openMenu
-                            y: openButton.height + 4
-                            onClosed: window.playFocus()
-                            MenuItem { text: "Arquivo\u2026  (Ctrl+O)"; onTriggered: fileDialog.open() }
-                            MenuItem { text: "Pasta de um jogo\u2026"; onTriggered: gameFolderDialog.open() }
-                            MenuSeparator {}
-                            MenuItem { text: "Pasta de ROMs\u2026"; onTriggered: romsDialog.open() }
-                        }
-                    }
-                    BarButton {
-                        text: "Teclas"
-                        shortcut: "Ctrl+K"
-                        tip: "Como o teclado vira o teclado do aparelho"
-                        onClicked: keysPopup.open()
-                    }
-                    BarButton {
-                        text: "Detalhes"
-                        checkable: true
-                        checked: settings.showDetails
-                        shortcut: "Ctrl+I"
-                        tip: "Configuração, detecção e log"
-                        onToggled: settings.showDetails = checked
-                    }
-                }
-
-                Rectangle {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    height: 1
-                    color: Theme.line
-                }
+            onChooseFolder: romsDialog.open()
+            onOpenFile: fileDialog.open()
+            onOpenGameFolder: gameFolderDialog.open()
+            onRescan: window.scanRoms()
+            onViewModeChosen: (mode) => {
+                settings.libraryView = mode
+                library.focusView()
             }
-
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: 0
-
-                LibraryPanel {
-                    id: library
-                    Layout.preferredWidth: 270
-                    Layout.fillHeight: true
-                    visible: settings.showLibrary && !window.fullScreen
-                    current: window.currentPath
-                    folder: window.romsFolder
-                    onGameChosen: (path) => window.openPath(path)
-                    onChooseFolder: romsDialog.open()
-                    onRescan: window.scanRoms()
-                    onDone: window.playFocus()
-                }
-                Rectangle {
-                    Layout.fillHeight: true
-                    Layout.preferredWidth: 1
-                    color: Theme.line
-                    visible: library.visible
-                }
-
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    spacing: 0
-
-                    // The stage: the game, or what to do when there is none.
-                    Rectangle {
-                        id: stage
-                        Layout.fillWidth: true
-                        Layout.fillHeight: true
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "#0b0907" }
-                            GradientStop { position: 1; color: "#000000" }
-                        }
-
-                        GameScreen {
-                            id: screen
-                            anchors.fill: parent
-                            anchors.margins: window.fullScreen ? 0 : 16
-                            focus: true
-                            Keys.onPressed: (event) => {
-                                if (!event.isAutoRepeat && screen.keyEvent(event.key, true))
-                                    event.accepted = true
-                            }
-                            Keys.onReleased: (event) => {
-                                if (!event.isAutoRepeat && screen.keyEvent(event.key, false))
-                                    event.accepted = true
-                            }
-                            TapHandler { onTapped: window.playFocus() }
-                        }
-
-                        // Nothing open yet.
-                        ColumnLayout {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width - 48, 420)
-                            visible: !window.hasGame && screen.problem.length === 0
-                            spacing: 10
-
-                            Image {
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.preferredWidth: 112
-                                Layout.preferredHeight: 112
-                                Layout.bottomMargin: 8
-                                source: "../icons/brewx-256.png"
-                                mipmap: true
-                                opacity: 0.9
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                text: "Escolha um jogo para começar"
-                                font.pointSize: 14
-                                font.bold: true
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                horizontalAlignment: Text.AlignHCenter
-                                wrapMode: Text.WordWrap
-                                color: Theme.muted
-                                text: library.games.length > 0
-                                      ? "Clique em um título da biblioteca, ou arraste um .mod, "
-                                        + ".mif, .zip ou uma pasta para esta janela."
-                                      : "Escolha a pasta onde ficam seus jogos, ou arraste um "
-                                        + ".mod, .mif, .zip ou uma pasta para esta janela."
-                            }
-                            RowLayout {
-                                Layout.alignment: Qt.AlignHCenter
-                                Layout.topMargin: 6
-                                spacing: Theme.gap
-                                BarButton {
-                                    visible: window.romsFolder.length === 0
-                                    highlighted: true
-                                    text: "Escolher pasta de ROMs\u2026"
-                                    onClicked: romsDialog.open()
-                                }
-                                BarButton {
-                                    highlighted: window.romsFolder.length > 0
-                                    text: "Abrir arquivo\u2026"
-                                    onClicked: fileDialog.open()
-                                }
-                            }
-                        }
-
-                        // The package did not open.
-                        Rectangle {
-                            anchors.centerIn: parent
-                            width: Math.min(parent.width - 48, 480)
-                            height: failed.implicitHeight + 32
-                            visible: !window.hasGame && screen.problem.length > 0
-                            radius: 10
-                            color: Theme.dangerDim
-                            border.color: Theme.danger
-
-                            ColumnLayout {
-                                id: failed
-                                anchors.fill: parent
-                                anchors.margins: 16
-                                spacing: 8
-                                Label {
-                                    text: "Não foi possível abrir o jogo"
-                                    font.bold: true
-                                    font.pointSize: 11
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    wrapMode: Text.WrapAnywhere
-                                    text: screen.problem
-                                    color: Theme.text
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    elide: Text.ElideMiddle
-                                    text: window.currentPath
-                                    color: Theme.muted
-                                    font.pointSize: 8
-                                }
-                                RowLayout {
-                                    Layout.alignment: Qt.AlignRight
-                                    BarButton {
-                                        text: "Ver detalhes"
-                                        visible: !settings.showDetails
-                                        onClicked: settings.showDetails = true
-                                    }
-                                    BarButton {
-                                        text: "Tentar de novo"
-                                        highlighted: true
-                                        onClicked: window.restart()
-                                    }
-                                }
-                            }
-                        }
-
-                        // Paused: the frame stays, dimmed.
-                        Rectangle {
-                            anchors.fill: parent
-                            visible: window.paused && screen.running
-                            color: "#b0000000"
-                            ColumnLayout {
-                                anchors.centerIn: parent
-                                spacing: 6
-                                Label {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: "Pausado"
-                                    font.pointSize: 20
-                                    font.bold: true
-                                }
-                                Label {
-                                    Layout.alignment: Qt.AlignHCenter
-                                    text: "Clique ou Ctrl+P para continuar"
-                                    color: Theme.muted
-                                }
-                            }
-                            TapHandler {
-                                onTapped: {
-                                    window.paused = false
-                                    window.playFocus()
-                                }
-                            }
-                        }
-
-                        // The game halted: its last frame stays visible above this.
-                        Rectangle {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            anchors.bottom: parent.bottom
-                            anchors.bottomMargin: 24
-                            width: Math.min(parent.width - 48, 560)
-                            height: halted.implicitHeight + 24
-                            visible: window.hasGame && !screen.running && screen.problem.length > 0
-                            radius: 10
-                            color: Theme.dangerDim
-                            border.color: Theme.danger
-
-                            RowLayout {
-                                id: halted
-                                anchors.fill: parent
-                                anchors.margins: 12
-                                spacing: 12
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    spacing: 2
-                                    Label { text: "O jogo parou"; font.bold: true }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        wrapMode: Text.WrapAnywhere
-                                        maximumLineCount: 3
-                                        elide: Text.ElideRight
-                                        text: screen.problem
-                                        color: Theme.muted
-                                        font.pointSize: 8
-                                    }
-                                }
-                                BarButton {
-                                    text: "Reiniciar"
-                                    highlighted: true
-                                    onClicked: window.restart()
-                                }
-                            }
-                        }
-
-                        // Something is being dragged over the window.
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 12
-                            visible: dropArea.containsDrag
-                            radius: 12
-                            color: "#cc0d0b09"
-                            border.width: 2
-                            border.color: Theme.accent
-                            Label {
-                                anchors.centerIn: parent
-                                text: "Solte para abrir"
-                                font.pointSize: 16
-                                font.bold: true
-                                color: Theme.accentLight
-                            }
-                        }
-                    }
-
-                    // The open game: what it is and what can be done with it.
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Theme.barHeight
-                        visible: window.hasGame && !window.fullScreen
-                        color: Theme.panel
-
-                        Rectangle { width: parent.width; height: 1; color: Theme.line }
-
-                        RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 8
-                            spacing: Theme.gap
-
-                            Image {
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
-                                visible: status === Image.Ready
-                                source: window.iconFor(window.currentPath)
-                                fillMode: Image.PreserveAspectFit
-                                smooth: false
-                            }
-                            Label {
-                                Layout.maximumWidth: 260
-                                text: screen.game
-                                elide: Text.ElideRight
-                                font.bold: true
-                            }
-                            Chip { text: "BREW " + screen.brew }
-                            Chip { text: screen.resolution }
-                            Chip {
-                                text: !screen.running ? "Parado"
-                                    : window.paused ? "Pausado" : "Rodando"
-                                dot: !screen.running ? Theme.danger
-                                   : window.paused ? Theme.accentLight : Theme.ok
-                            }
-                            Chip {
-                                visible: screen.logging
-                                text: "Gravando log"
-                                dot: Theme.danger
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            BarButton {
-                                text: window.paused ? "Continuar" : "Pausar"
-                                enabled: screen.running
-                                shortcut: "Ctrl+P"
-                                tip: window.paused ? "Continua o jogo" : "Congela o jogo"
-                                onClicked: window.paused = !window.paused
-                            }
-                            BarButton {
-                                text: "Reiniciar"
-                                shortcut: "Ctrl+R"
-                                tip: "Abre o jogo de novo"
-                                onClicked: window.restart()
-                            }
-                            BarButton {
-                                text: "Tela cheia"
-                                shortcut: "F11"
-                                tip: "Só o jogo, na tela inteira"
-                                onClicked: window.toggleFullScreen()
-                            }
-                        }
-                    }
-                }
-
-                Rectangle {
-                    Layout.fillHeight: true
-                    Layout.preferredWidth: 1
-                    color: Theme.line
-                    visible: details.visible
-                }
-                DetailsPanel {
-                    id: details
-                    Layout.preferredWidth: 330
-                    Layout.fillHeight: true
-                    visible: settings.showDetails && !window.fullScreen
-                    versionModel: inspector.versionOptions()
-                    resolutionModel: inspector.resolutionOptions()
-                    report: window.report
-                    hasPackage: window.currentPath.length > 0
-                    running: screen.running
-                    logging: screen.logging
-                    logMessage: window.logMessage
-                    onSettingsChanged: window.inspect()
-                    onRestartRequested: window.restart()
-                    onLogToggled: window.toggleLog()
-                    onDone: window.playFocus()
-                }
+            onDismissMessage: window.libraryMessage = ""
+            onInstall: updater.install()
+            onDismissUpdate: window.updateDismissed = true
+            onCheckUpdates: {
+                window.updateDismissed = false
+                updater.check()
             }
+        }
 
-            // The status bar.
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.preferredHeight: 28
-                visible: !window.fullScreen
-                color: Theme.panel
+        GameView {
+            id: gameView
+            anchors.fill: parent
+            visible: window.playing
+            icon: window.iconFor(window.currentPath)
+            paused: window.paused
+            fullScreen: window.fullScreen
+            showSide: settings.showDetails
+            onBack: window.closeGame()
+            onRestart: window.restart()
+            onTogglePause: {
+                window.paused = !window.paused
+                gameView.takeFocus()
+            }
+            onToggleFullScreen: window.toggleFullScreen()
+            onToggleSide: {
+                settings.showDetails = !settings.showDetails
+                gameView.takeFocus()
+            }
+            onShowKeys: keysPopup.open()
 
-                Rectangle { width: parent.width; height: 1; color: Theme.line }
+            DetailsPanel {
+                id: details
+                anchors.fill: parent
+                inGame: true
+                versionModel: window.versionOptions
+                resolutionModel: window.resolutionOptions
+                versionIndex: window.versionIndex
+                resolutionIndex: window.resolutionIndex
+                report: window.currentPath.length > 0
+                        ? inspector.inspect(window.currentPath, window.versionIndex, window.resolutionIndex)
+                        : ""
+                running: screen.running
+                logging: screen.logging
+                logMessage: window.logMessage
+                onVersionPicked: (index) => window.versionIndex = index
+                onResolutionPicked: (index) => window.resolutionIndex = index
+                onRestartRequested: window.restart()
+                onLogToggled: window.toggleLog()
+                onDone: gameView.takeFocus()
+            }
+        }
 
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 6
-                    spacing: Theme.gap
-
-                    Label {
-                        Layout.fillWidth: true
-                        elide: Text.ElideMiddle
-                        font.pointSize: 8
-                        color: screen.logging ? Theme.accentLight : Theme.faint
-                        text: screen.logging
-                              ? "\u25cf Gravando log em " + screen.logPath
-                              : window.hasGame
-                                ? "Setas, Enter = OK, Backspace = voltar, F1/F2 = soft keys, "
-                                  + "0\u20139 * #  \u00b7  Ctrl+K mostra todas as teclas"
-                                : "Arraste um jogo para a janela  \u00b7  Ctrl+K mostra as teclas"
-                    }
-                    Label {
-                        visible: window.updateState.build.length > 0
-                        color: Theme.faint
-                        font.pointSize: 8
-                        text: "build " + window.updateState.build
-                    }
-                    BarButton {
-                        text: "Verificar atualizações"
-                        visible: updater.automatic()
-                        font.pointSize: 8
-                        topPadding: 2
-                        bottomPadding: 2
-                        onClicked: {
-                            window.updateDismissed = false
-                            updater.check()
-                        }
-                    }
-                }
+        // Something is being dragged over the window: dropping it plays it, from either screen.
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 12
+            visible: dropArea.containsDrag
+            radius: 12
+            color: "#cc0d0b09"
+            border.width: 2
+            border.color: Theme.accent
+            Label {
+                anchors.centerIn: parent
+                text: "Solte para jogar"
+                font.pointSize: 16
+                font.bold: true
+                color: Theme.accentLight
             }
         }
     }

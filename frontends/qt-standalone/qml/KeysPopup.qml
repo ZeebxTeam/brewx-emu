@@ -87,7 +87,7 @@ Popup {
             Entry { keys: ["Ctrl+R"]; action: "Reiniciar o jogo" }
             Entry { keys: ["F11"]; action: "Tela cheia" }
             Entry { keys: ["Ctrl+F"]; action: "Buscar na biblioteca" }
-            Entry { keys: ["Ctrl+B"]; action: "Mostrar a biblioteca" }
+            Entry { keys: ["Ctrl+W"]; action: "Voltar à biblioteca" }
             Entry { keys: ["Ctrl+I"]; action: "Mostrar os detalhes" }
             Entry { keys: ["Ctrl+L"]; action: "Gravar log" }
         }

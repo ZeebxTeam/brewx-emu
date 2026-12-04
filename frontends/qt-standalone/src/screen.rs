@@ -41,6 +41,11 @@ pub mod qobject {
         #[qinvokable]
         fn open(self: Pin<&mut Self>, path: &QString, version: i32, resolution: i32);
 
+        /// Closes the game for good: the machine, its log and its sound go away, and the screen
+        /// is blank for the next one.
+        #[qinvokable]
+        fn close(self: Pin<&mut Self>);
+
         /// One step of the frontend loop: advance the clock by the real time elapsed and show
         /// the frame if the game pushed a new one.
         #[qinvokable]
@@ -159,6 +164,32 @@ impl qobject::GameScreen {
         let running = self.machine.is_some();
         self.as_mut().set_running(running);
         self.as_mut().tick();
+    }
+
+    fn close(mut self: Pin<&mut Self>) {
+        let mut rust = self.as_mut().rust_mut();
+        if let Some(mut machine) = rust.machine.take() {
+            machine.close_log();
+        }
+        // What was queued would play over the library.
+        if let Some(sound) = rust.sound.as_mut() {
+            sound.clear();
+        }
+        rust.game_name.clear();
+        rust.last_tick = None;
+        self.as_mut().clear();
+        for set in [
+            Self::set_status,
+            Self::set_game,
+            Self::set_brew,
+            Self::set_resolution,
+            Self::set_problem,
+            Self::set_log_path,
+        ] {
+            set(self.as_mut(), QString::from(""));
+        }
+        self.as_mut().set_logging(false);
+        self.as_mut().set_running(false);
     }
 
     fn tick(mut self: Pin<&mut Self>) {
