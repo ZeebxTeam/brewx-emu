@@ -59,7 +59,9 @@ fn main() {
     println!("cargo:rerun-if-changed=cpp/app_icon.cpp");
 
     // The icon Explorer shows for `brewx-qt.exe`; the window icon above only exists once the
-    // program runs.
+    // program runs. `winresource` is a build dependency only on Windows hosts, so the code that
+    // names it must not exist elsewhere: a runtime check alone still fails to compile on Linux.
+    #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         println!("cargo:rerun-if-changed=../../assets/brewx.ico");
         let mut res = winresource::WindowsResource::new();
