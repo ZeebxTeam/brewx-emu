@@ -21,6 +21,10 @@ pub mod qobject {
         #[qml_element]
         #[base = FrameItem]
         #[qproperty(QString, status)]
+        #[qproperty(QString, game)]
+        #[qproperty(QString, brew)]
+        #[qproperty(QString, resolution)]
+        #[qproperty(QString, problem)]
         #[qproperty(QString, log_path)]
         #[qproperty(bool, running)]
         #[qproperty(bool, logging)]
@@ -74,6 +78,13 @@ const MAX_STEP_MS: u64 = 100;
 #[derive(Default)]
 pub struct GameScreenRust {
     status: QString,
+    /// The open package's name, its BREW version and its screen, each on its own so the
+    /// interface lays them out without parsing `status`. Empty without a game.
+    game: QString,
+    brew: QString,
+    resolution: QString,
+    /// Why the package did not open, or why the game halted; empty while all is well.
+    problem: QString,
     log_path: QString,
     running: bool,
     logging: bool,
@@ -103,12 +114,11 @@ impl qobject::GameScreen {
                     .ok_or("nenhum .mod encontrado".to_owned())
             })
             .and_then(|pkg| brewx::start(&pkg, &config).map(|(r, m)| (pkg, r, m)));
-        let status = match started {
+        let (status, game, brew, resolution, problem) = match started {
             Ok((pkg, resolved, machine)) => {
-                let status = format!(
-                    "{} — BREW {} — {}",
-                    pkg.name, resolved.version.value, resolved.resolution.value
-                );
+                let brew = resolved.version.value.to_string();
+                let resolution = resolved.resolution.value.to_string();
+                let status = format!("{} — BREW {brew} — {resolution}", pkg.name);
                 let mut rust = self.as_mut().rust_mut();
                 if !rust.sound_tried {
                     rust.sound_tried = true;
@@ -124,15 +134,26 @@ impl qobject::GameScreen {
                 rust.machine = Some(machine);
                 rust.last_tick = None;
                 rust.shown_updates = u64::MAX;
-                status
+                (status, pkg.name, brew, resolution, String::new())
             }
             Err(e) => {
                 self.as_mut().rust_mut().machine = None;
                 self.as_mut().clear();
-                format!("erro: {e}")
+                let e = e.to_string();
+                (
+                    format!("erro: {e}"),
+                    String::new(),
+                    String::new(),
+                    String::new(),
+                    e,
+                )
             }
         };
         self.as_mut().set_status(QString::from(&status));
+        self.as_mut().set_game(QString::from(&game));
+        self.as_mut().set_brew(QString::from(&brew));
+        self.as_mut().set_resolution(QString::from(&resolution));
+        self.as_mut().set_problem(QString::from(&problem));
         self.as_mut().set_logging(false);
         self.as_mut().set_log_path(QString::from(""));
         let running = self.machine.is_some();
@@ -180,6 +201,7 @@ impl qobject::GameScreen {
             self.as_mut().set_log_path(QString::from(""));
             let status = format!("{} — parou: {reason}", self.status);
             self.as_mut().set_status(QString::from(&status));
+            self.as_mut().set_problem(QString::from(&reason));
             self.as_mut().set_running(false);
         }
     }

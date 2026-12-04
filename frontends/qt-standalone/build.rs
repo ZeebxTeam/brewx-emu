@@ -1,25 +1,53 @@
 // The `QObject`s written in Rust, the C++ glue and the `brewx` QML module. Qt 6 is found through
 // `qmake6`, `qmake` or the `QMAKE` variable.
 fn main() {
-    use cxx_qt_build::{CxxQtBuilder, QmlModule};
+    use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 
     const ICON_SIZES: [u32; 7] = [16, 24, 32, 48, 64, 128, 256];
 
-    CxxQtBuilder::new_qml_module(
+    let builder = CxxQtBuilder::new_qml_module(
         QmlModule::new("brewx")
-            .qml_files(["qml/Main.qml"])
+            .qml_files([
+                QmlFile::from("qml/Main.qml"),
+                QmlFile::from("qml/Theme.qml").singleton(true),
+                QmlFile::from("qml/BarButton.qml"),
+                QmlFile::from("qml/Chip.qml"),
+                QmlFile::from("qml/UpdateBanner.qml"),
+                QmlFile::from("qml/LibraryPanel.qml"),
+                QmlFile::from("qml/DetailsPanel.qml"),
+                QmlFile::from("qml/KeysPopup.qml"),
+            ])
             .depend("QtQuick"),
-    )
-    .files(["src/bridge.rs", "src/screen.rs", "src/update.rs", "src/icon.rs"])
-    .include_dir("cpp")
-    // The header goes in for moc: `FrameItem` has `Q_OBJECT`.
-    .cpp_files(["cpp/frame.h", "cpp/frame.cpp", "cpp/app_icon.cpp"])
-    // Served at `qrc:/qt/qml/brewx/icons/…`: the window icon and the logo in the interface.
-    .qrc_resources(ICON_SIZES.map(|size| format!("icons/brewx-{size}.png")))
-    .qt_module("Quick")
-    // Qt Qml requires Network on macOS.
-    .qt_module("Network")
-    .build();
+    );
+    // qmlcachegen turns QML expressions into C++ that keeps their strings as UTF-8; without
+    // `/utf-8` MSVC reads that source as the ANSI code page, and "Resolução" reaches the screen as
+    // "ResoluÃ§Ã£o". GCC and Clang already assume UTF-8.
+    // SAFETY: only adds a compiler flag; no include path or define the bridge relies on changes.
+    let builder = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        unsafe {
+            builder.cc_builder(|cc| {
+                cc.flag("/utf-8");
+            })
+        }
+    } else {
+        builder
+    };
+    builder
+        .files([
+            "src/bridge.rs",
+            "src/screen.rs",
+            "src/update.rs",
+            "src/icon.rs",
+        ])
+        .include_dir("cpp")
+        // The header goes in for moc: `FrameItem` has `Q_OBJECT`.
+        .cpp_files(["cpp/frame.h", "cpp/frame.cpp", "cpp/app_icon.cpp"])
+        // Served at `qrc:/qt/qml/brewx/icons/…`: the window icon and the logo in the interface.
+        .qrc_resources(ICON_SIZES.map(|size| format!("icons/brewx-{size}.png")))
+        .qt_module("Quick")
+        // Qt Qml requires Network on macOS.
+        .qt_module("Network")
+        .build();
     println!("cargo:rerun-if-changed=cpp/frame.h");
     println!("cargo:rerun-if-changed=cpp/frame.cpp");
     println!("cargo:rerun-if-changed=cpp/app_icon.h");
